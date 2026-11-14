@@ -1,0 +1,15 @@
+2026-10-19T14:00:01.120Z [INFO] [order-service] Initializing database connection pool with min=5, max=20
+2026-10-19T14:00:05.340Z [INFO] [order-service] Healthcheck passed. Service ready to accept requests.
+2026-10-19T14:01:10.012Z [INFO] [order-service] Received checkout request for order_id=ord_98124 user_id=usr_5510
+2026-10-19T14:01:12.450Z [INFO] [order-service] Querying catalog for inventory items [SKU_112, SKU_889]
+2026-10-19T14:01:32.451Z [WARN] [order-service] Slow query detected on table 'orders': execution time 20001ms exceeds threshold 2000ms
+2026-10-19T14:01:42.502Z [ERROR] [order-service] Database query failed: psycopg2.OperationalError: Connection to database host 'db-primary.prod.internal' timed out after 30000ms
+Traceback (most recent call last):
+  File "/app/services/database.py", line 48, in execute_query
+    cursor = conn.cursor()
+  File "/app/services/database.py", line 32, in get_connection
+    return self.pool.getconn(timeout=self.timeout)
+psycopg2.OperationalError: Connection to database host 'db-primary.prod.internal' timed out after 30000ms
+2026-10-19T14:01:43.100Z [ERROR] [order-service] Failed to persist checkout status for order_id=ord_98124: Database timeout
+2026-10-19T14:01:45.220Z [ERROR] [order-service] HTTP 500 InternalServerError - Endpoint: POST /api/v1/orders/checkout - Response time: 32770ms
+2026-10-19T14:01:48.010Z [CRITICAL] [order-service] Persistent database connectivity loss detected. Circuit breaker TRIPPED to OPEN state.

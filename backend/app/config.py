@@ -1,0 +1,53 @@
+"""Configuration management for AI DevOps Agent."""
+import os
+from pathlib import Path
+from pydantic import BaseModel, Field
+
+# Base directories
+BASE_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = BASE_DIR.parent
+SAMPLE_LOGS_DIR = ROOT_DIR / "sample_logs"
+SAMPLE_CODEBASE_DIR = ROOT_DIR / "sample_codebase"
+DEFAULT_DB_PATH = BASE_DIR / "devops_agent.db"
+
+class Settings(BaseModel):
+    # Application Info
+    app_name: str = "AI DevOps Agent"
+    app_version: str = "0.5.0"
+    app_env: str = os.getenv("APP_ENV", "development")
+    host: str = os.getenv("HOST", "127.0.0.1")
+    port: int = int(os.getenv("PORT", "8000"))
+    
+    # CORS
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "*"
+    ]
+    
+    # Persistence
+    database_path: str = str(DEFAULT_DB_PATH)
+    
+    # Log Processing Limits
+    max_upload_size_bytes: int = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(10 * 1024 * 1024))) # 10MB
+    allowed_extensions: list[str] = [".log", ".txt"]
+    
+    # Anomaly Detection Heuristics
+    error_spike_window_seconds: int = int(os.getenv("ERROR_SPIKE_WINDOW_SECONDS", "60"))
+    error_spike_threshold: int = int(os.getenv("ERROR_SPIKE_THRESHOLD", "3"))
+    incident_grouping_window_seconds: int = int(os.getenv("INCIDENT_GROUPING_WINDOW_SECONDS", "300")) # 5 mins
+    
+    # LLM Settings (Optional)
+    llm_provider: str = os.getenv("LLM_PROVIDER", "none").lower() # 'none', 'gemini', 'openai'
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    
+    # Paths
+    sample_logs_dir: Path = SAMPLE_LOGS_DIR
+    sample_codebase_dir: Path = SAMPLE_CODEBASE_DIR
+
+settings = Settings()

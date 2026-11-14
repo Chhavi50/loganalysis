@@ -1,0 +1,12 @@
+2026-10-19T17:00:00.001Z [INFO] [report-worker] Background report generator worker_1 started.
+2026-10-19T17:00:05.120Z [INFO] [report-worker] Processing batch export task export_job_812 (data size: 2.4 GB)
+2026-10-19T17:00:15.890Z [WARN] [report-worker] Memory utilization threshold exceeded: Resident Set Size (RSS) at 82% (3.28 GB / 4.0 GB)
+2026-10-19T17:00:25.430Z [WARN] [report-worker] Garbage collection took 4210ms (pause time high), memory reclaimed: 12MB out of 3.4GB
+2026-10-19T17:00:35.002Z [WARN] [report-worker] Memory threshold critical: Memory pressure at 94% (3.76 GB / 4.0 GB)
+2026-10-19T17:00:40.712Z [ERROR] [report-worker] MemoryError: Unable to allocate 256 MiB for array with shape (1000000, 32) and data type float64
+Traceback (most recent call last):
+  File "/app/services/report_generator.py", line 112, in generate_pdf
+    buffer = unbuffered_dataset.read_all()
+MemoryError: Out of memory during report chunk aggregation
+2026-10-19T17:00:42.110Z [ERROR] [report-worker] Worker process 1829 terminated abruptly: SIGKILL received from Linux OOM killer
+2026-10-19T17:00:45.300Z [CRITICAL] [report-worker] Out of memory fatal error in report-worker container. Pod eviction pending.

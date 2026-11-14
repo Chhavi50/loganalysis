@@ -1,0 +1,17 @@
+{
+  "name": "ai-devops-agent-workspace",
+  "private": true,
+  "description": "Root workspace runner for AI DevOps Agent",
+  "scripts": {
+    "dev": "concurrently -k -n \"backend,frontend\" -c \"cyan,green\" \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "powershell -ExecutionPolicy Bypass -Command \".\\backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload\"",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "test": "npm --prefix frontend test",
+    "test:backend": "powershell -ExecutionPolicy Bypass -Command \".\\backend\\.venv\\Scripts\\python.exe -m pytest backend\\tests -v\"",
+    "test:all": "npm run test:backend && npm run test",
+    "build": "npm --prefix frontend run build"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.6"
+  }
+}

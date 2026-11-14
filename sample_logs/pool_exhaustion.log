@@ -1,0 +1,12 @@
+2026-10-19T15:10:00.005Z [INFO] [payment-gateway] Traffic surge detected: incoming RPS increased by 350%
+2026-10-19T15:10:04.112Z [INFO] [payment-gateway] Active database connections: 18 / 20
+2026-10-19T15:10:08.504Z [WARN] [payment-gateway] Connection pool saturation high: 19 of 20 connections occupied. Wait queue depth: 14
+2026-10-19T15:10:12.781Z [ERROR] [payment-gateway] PoolExhaustedError: Timeout waiting for free connection from pool after 5000ms. Max connections: 20, active: 20, pending: 42
+Traceback (most recent call last):
+  File "/app/services/database.py", line 64, in acquire_connection
+    conn = self.pool.getconn(timeout=5.0)
+pool.PoolExhaustedError: Timeout waiting for free connection from pool after 5000ms
+2026-10-19T15:10:13.200Z [ERROR] [payment-gateway] Failed to acquire connection for transaction tx_991823: PoolExhaustedError
+2026-10-19T15:10:14.050Z [ERROR] [payment-gateway] HTTP 503 ServiceUnavailable - Payment charge processing aborted due to pool starvation
+2026-10-19T15:10:16.890Z [ERROR] [payment-gateway] Unhandled exception in batch worker worker_3: sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 0 reached, connection timed out, timeout 5.00
+2026-10-19T15:10:19.412Z [CRITICAL] [payment-gateway] 15 payment transactions failed in 10s window due to database connection pool exhaustion.

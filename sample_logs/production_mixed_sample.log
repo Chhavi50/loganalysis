@@ -1,0 +1,28 @@
+2026-10-19T10:00:00.000Z [INFO] [api-gateway] Ingress traffic initialized. Routing requests to downstream microservices.
+2026-10-19T10:00:01.120Z [INFO] [auth-service] Auth service healthcheck OK. Public keys loaded.
+2026-10-19T10:00:02.430Z [INFO] [order-service] Order processor listening on queue 'orders.incoming'
+2026-10-19T10:00:03.890Z [INFO] [payment-gateway] Payment processor connected to Stripe API sandbox
+2026-10-19T10:01:10.150Z [INFO] [api-gateway] GET /health - 200 OK - 2ms
+2026-10-19T10:01:15.220Z [INFO] [order-service] Order created: ord_1001 for customer_id=cust_8832 amount=49.99
+2026-10-19T10:01:16.890Z [INFO] [payment-gateway] Payment authorized for ord_1001 via Visa ending 4242
+2026-10-19T10:02:00.410Z [INFO] [order-service] Order created: ord_1002 for customer_id=cust_9124 amount=129.50
+2026-10-19T10:02:01.810Z [INFO] [payment-gateway] Payment authorized for ord_1002 via Mastercard ending 1111
+2026-10-19T10:03:00.005Z [WARN] [payment-gateway] High latency detected on database query: 1850ms
+2026-10-19T10:03:04.112Z [INFO] [payment-gateway] Active database connections: 19 / 20
+2026-10-19T10:03:08.504Z [WARN] [payment-gateway] Connection pool saturation high: 20 of 20 connections occupied.
+2026-10-19T10:03:12.781Z [ERROR] [payment-gateway] PoolExhaustedError: Timeout waiting for free connection from pool after 5000ms. Max connections: 20, active: 20, pending: 42
+Traceback (most recent call last):
+  File "/app/services/database.py", line 64, in acquire_connection
+    conn = self.pool.getconn(timeout=5.0)
+pool.PoolExhaustedError: Timeout waiting for free connection from pool after 5000ms
+2026-10-19T10:03:14.050Z [ERROR] [payment-gateway] HTTP 503 ServiceUnavailable - Payment charge processing aborted
+2026-10-19T10:03:16.890Z [ERROR] [payment-gateway] TimeoutError: QueuePool limit of size 20 overflow 0 reached, connection timed out
+2026-10-19T10:03:19.412Z [CRITICAL] [payment-gateway] Connection pool starvation causing cascading transaction drops.
+2026-10-19T10:04:00.100Z [INFO] [order-service] Order ord_1003 placed in retry queue due to payment gateway unavailability
+2026-10-19T10:05:00.000Z [INFO] [api-gateway] Traffic normalized, health checks returning 200 OK
+2026-10-19T10:06:01.002Z [INFO] [auth-service] User session validation for session_id=sess_88912
+2026-10-19T10:06:04.140Z [WARN] [auth-service] Invalid signature on bearer token from ip=192.0.2.14
+2026-10-19T10:06:09.112Z [ERROR] [auth-service] JWT verification failed: SignatureVerificationError: Key not found in cache for kid='rsa_key_2026_q3'
+2026-10-19T10:06:11.200Z [ERROR] [auth-service] HTTP 500 InternalServerError - Endpoint: POST /api/v1/auth/introspect
+2026-10-19T10:06:12.780Z [ERROR] [auth-service] HTTP 500 InternalServerError - Endpoint: POST /api/v1/auth/verify
+2026-10-19T10:07:00.000Z [INFO] [api-gateway] Periodic audit report generated successfully

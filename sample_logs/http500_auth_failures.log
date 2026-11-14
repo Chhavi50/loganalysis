@@ -1,0 +1,14 @@
+2026-10-19T16:05:01.002Z [INFO] [auth-service] Key rotation event scheduled for kid='rsa_key_2026_q4'
+2026-10-19T16:05:04.140Z [INFO] [auth-service] User login attempt initiated for user='alice@example.com'
+2026-10-19T16:05:05.210Z [WARN] [auth-service] Failed password verification attempt 1 of 5 for user='mallory@target.com' from ip=198.51.100.42
+2026-10-19T16:05:06.880Z [WARN] [auth-service] Failed password verification attempt 2 of 5 for user='mallory@target.com' from ip=198.51.100.42
+2026-10-19T16:05:07.990Z [WARN] [auth-service] Failed password verification attempt 3 of 5 for user='mallory@target.com' from ip=198.51.100.42
+2026-10-19T16:05:09.112Z [ERROR] [auth-service] JWT verification failed: SignatureVerificationError: Signature verification failed for kid='rsa_key_2026_q3' (Key not found in cache)
+Traceback (most recent call last):
+  File "/app/services/auth.py", line 82, in verify_token
+    payload = jwt.decode(token, key=public_key, algorithms=["RS256"])
+jwt.exceptions.InvalidSignatureError: Signature verification failed
+2026-10-19T16:05:10.450Z [ERROR] [auth-service] Token introspection endpoint crashed: UnhandledKeyError: Public key for kid='rsa_key_2026_q3' missing in keystore
+2026-10-19T16:05:11.200Z [ERROR] [auth-service] HTTP 500 InternalServerError - Endpoint: POST /api/v1/auth/introspect - Client: mobile-app-v3
+2026-10-19T16:05:12.780Z [ERROR] [auth-service] HTTP 500 InternalServerError - Endpoint: POST /api/v1/auth/verify - 12 requests failing simultaneously
+2026-10-19T16:05:15.010Z [CRITICAL] [auth-service] Authentication cascade failure: all token verifications returning HTTP 500 after public key cache eviction.
