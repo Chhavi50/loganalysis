@@ -3,6 +3,7 @@ from typing import Dict, Any, List
 import uuid
 from app.agents.base import BaseAgent
 from app.models.schemas import ProposedFix, FixCategory
+from app.security import sanitize_remediation_items
 
 class SolutionGenerationAgent(BaseAgent):
     def __init__(self):
@@ -24,17 +25,25 @@ class SolutionGenerationAgent(BaseAgent):
             except ValueError:
                 category = FixCategory.IMMEDIATE_MITIGATION
 
+            safe_actions, flagged = sanitize_remediation_items(fix.get("action_items", []))
+            safe_verifications, ver_flagged = sanitize_remediation_items(fix.get("verification_steps", []))
+            status_label = (
+                "Proposed Fix (Safety Review & Verification Required)"
+                if (flagged or ver_flagged)
+                else "Proposed Fix (Requires Verification)"
+            )
+
             structured_fixes.append(ProposedFix(
                 id=f"fix_{uuid.uuid4().hex[:8]}",
                 category=category,
                 title=fix.get("title", f"Remediation Step {idx}"),
                 description=fix.get("description", ""),
                 rationale=fix.get("rationale", "Mitigates recurrence of root cause signature."),
-                action_items=fix.get("action_items", []),
+                action_items=safe_actions,
                 code_diff=fix.get("code_diff"),
                 config_snippet=fix.get("config_snippet"),
-                verification_steps=fix.get("verification_steps", []),
-                status_label="Proposed Fix (Requires Verification)",
+                verification_steps=safe_verifications,
+                status_label=status_label,
                 requires_human_approval=True
             ))
 

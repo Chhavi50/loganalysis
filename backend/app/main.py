@@ -1,17 +1,40 @@
 """Main FastAPI application entrypoint."""
+import logging
+import time
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.config import settings
 from app.database import init_db
 from app.api.routes import router
+from app.api.auth_routes import auth_router
+from app.security import rate_limiter
+from app.observability import (
+    StatusCode,
+    configure_logging,
+    get_current_trace_ids,
+    get_tracer,
+    init_tracing,
+    log_event,
+    render_prometheus_metrics,
+    telemetry,
+)
+
+configure_logging()
+init_tracing()
+logger = logging.getLogger("app.http")
+tracer = get_tracer("app.http")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: initialize database tables
     init_db()
+    log_event(logger, logging.INFO, "Application startup complete", env=settings.app_env, version=settings.app_version)
     yield
     # Shutdown logic (if any)
+
 
 app = FastAPI(
     title=settings.app_name,
@@ -20,16 +43,111 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS configuration
+    # CORS configuration (uses explicit configured origins)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allow all for local dev / demo
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
-# Mount API router
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Return structured JSON errors without leaking internal tracebacks in production."""
+    detail = "Internal server error" if settings.app_env == "production" else f"Internal server error: {str(exc)}"
+    return JSONResponse(status_code=500, content={"detail": detail})
+
+
+@app.middleware("http")
+async def observability_middleware(request: Request, call_next):
+    """Enforce rate limiting, security headers, API latency tracking, OpenTelemetry spans, and structured logs."""
+    start = time.perf_counter()
+    method = request.method
+    raw_path = request.url.path
+
+    # Rate limit check (exempt health and Prometheus scrape endpoints)
+    rate_remaining = None
+    if raw_path not in ("/api/health", "/metrics"):
+        client_ip = request.client.host if request.client else "unknown"
+        allowed, rate_remaining, retry_after = rate_limiter.allow_request(client_ip)
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Please retry later."},
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    with tracer.start_as_current_span(f"HTTP {method} {raw_path}") as span:
+        span.set_attribute("http.method", method)
+        span.set_attribute("http.url.path", raw_path)
+
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+        except Exception as exc:
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            span.set_status(StatusCode.ERROR, str(exc))
+            span.record_exception(exc)
+            telemetry.record_http_request(method, raw_path, 500, duration_ms)
+            log_event(
+                logger,
+                logging.ERROR,
+                "Unhandled HTTP request exception",
+                method=method,
+                path=raw_path,
+                status_code=500,
+                duration_ms=duration_ms,
+                error=str(exc),
+            )
+            raise
+
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", raw_path)
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+
+        span.set_attribute("http.route", route_path)
+        span.set_attribute("http.status_code", status_code)
+        if status_code >= 500:
+            span.set_status(StatusCode.ERROR, f"HTTP {status_code}")
+        else:
+            span.set_status(StatusCode.OK)
+
+        # Skip Prometheus scrape endpoint from self-skewing API latency stats
+        if route_path != "/metrics":
+            telemetry.record_http_request(method, route_path, status_code, duration_ms)
+
+        trace_id, _ = get_current_trace_ids()
+        if trace_id:
+            response.headers["X-Trace-Id"] = trace_id
+        response.headers["X-Response-Time-Ms"] = str(duration_ms)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        if rate_remaining is not None:
+            response.headers["X-RateLimit-Remaining"] = str(rate_remaining)
+
+        log_event(
+            logger,
+            logging.INFO if status_code < 400 else logging.WARNING,
+            "HTTP request completed",
+            method=method,
+            path=route_path,
+            status_code=status_code,
+            duration_ms=duration_ms,
+        )
+        return response
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics():
+    """Expose Prometheus metrics in text exposition format."""
+    payload, content_type = render_prometheus_metrics()
+    return Response(content=payload, media_type=content_type)
+
+
+# Mount API routers
+app.include_router(auth_router)
 app.include_router(router)
 
 @app.get("/")

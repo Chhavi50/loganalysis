@@ -15,6 +15,8 @@ import {
   Layers,
   HelpCircle,
   Loader2,
+  FileText,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   Incident,
@@ -34,6 +36,7 @@ interface IncidentDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   onInvestigate: (incident: Incident) => void;
+  onRetryReport?: (incident: Incident) => void;
   investigating: boolean;
 }
 
@@ -44,9 +47,10 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
   isOpen,
   onClose,
   onInvestigate,
+  onRetryReport,
   investigating,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'evidence' | 'fixes' | 'timeline'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'evidence' | 'fixes' | 'timeline' | 'report'>('overview');
   const [evidenceSearch, setEvidenceSearch] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -229,8 +233,8 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
             </span>
             <span className="text-[10px] font-mono text-slate-500">
               Engine:{' '}
-              {report?.analysis_mode === 'llm'
-                ? 'External LLM'
+              {report?.analysis_mode && ['llm', 'gemini', 'openai'].includes(report.analysis_mode)
+                ? `External LLM (${report.analysis_mode.toUpperCase()})`
                 : 'Rule-Based / Statistical Heuristic (Offline Fallback)'}
             </span>
           </div>
@@ -272,6 +276,73 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
           </div>
         </div>
 
+        {/* Report Status Banner (Generated or Failed) */}
+        {(report || workflowResult?.report_status === 'FAILED') && (
+          <div
+            className={`px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs flex-shrink-0 ${
+              workflowResult?.report_status === 'FAILED' && !report
+                ? 'bg-rose-950/60 border-rose-800/80 text-rose-200'
+                : 'bg-emerald-950/40 border-emerald-800/60 text-emerald-200'
+            }`}
+          >
+            {workflowResult?.report_status === 'FAILED' && !report ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-rose-400 flex-shrink-0" />
+                  <span>
+                    <strong>Report Generation Failed:</strong>{' '}
+                    {workflowResult.report_error || 'Unexpected error during report synthesis.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => (onRetryReport ? onRetryReport(incident) : onInvestigate(incident))}
+                  disabled={investigating}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-700 hover:bg-rose-600 text-white text-[11px] font-semibold transition disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Retry Generation</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span>
+                    <strong>Report Generated</strong>{' '}
+                    <span className="font-mono text-[11px] text-emerald-300/80">
+                      ({report?.report_id})
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('report')}
+                    className="px-2.5 py-1 rounded-md bg-emerald-800/60 hover:bg-emerald-700/70 text-emerald-100 text-[11px] font-medium border border-emerald-700/60 transition"
+                  >
+                    View Report
+                  </button>
+                  <a
+                    href={getReportDownloadUrl(incident.id, 'markdown')}
+                    download={`incident_report_${incident.id}.md`}
+                    className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium border border-slate-700 transition"
+                  >
+                    Download Markdown
+                  </a>
+                  <a
+                    href={getReportDownloadUrl(incident.id, 'json')}
+                    download={`incident_report_${incident.id}.json`}
+                    className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium border border-slate-700 transition"
+                  >
+                    Download JSON
+                  </a>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Detail Tabs Bar */}
         <div className="flex items-center gap-1 px-5 border-b border-slate-800 bg-slate-900/80 flex-shrink-0 overflow-x-auto">
           {[
@@ -279,6 +350,7 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
             { id: 'evidence', label: `2. Evidence (${incident.evidence_logs?.length || 0})`, icon: Terminal },
             { id: 'fixes', label: `3. Analysis & Fixes (${proposedFixes.length})`, icon: Wrench },
             { id: 'timeline', label: '4. Timeline', icon: Clock },
+            { id: 'report', label: '5. Report', icon: FileText },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -467,27 +539,59 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                       key={hyp.id}
                       className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2.5"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <h4 className="text-xs font-bold text-white">
                           #{hyp.rank} — {hyp.title}
                         </h4>
-                        <span className="text-[11px] font-mono text-cyan-400 font-semibold">
+                        <span className="text-[11px] font-mono text-cyan-400 font-semibold flex-shrink-0">
                           Confidence: {Math.round(hyp.confidence_score * 100)}%
                         </span>
                       </div>
+                      {/* RCA Confidence Visualization Bar */}
+                      <div className="w-full h-1.5 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${
+                            hyp.confidence_score >= 0.8
+                              ? 'bg-emerald-500'
+                              : hyp.confidence_score >= 0.6
+                              ? 'bg-cyan-500'
+                              : 'bg-amber-500'
+                          }`}
+                          style={{ width: `${Math.round(hyp.confidence_score * 100)}%` }}
+                        />
+                      </div>
                       <p className="text-xs text-slate-300 leading-relaxed">{hyp.description}</p>
+                      <div className="text-[10px] font-mono text-slate-400 bg-slate-900/60 px-2.5 py-1.5 rounded border border-slate-800/80">
+                        Confidence Basis: {hyp.confidence_basis}
+                      </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                        {hyp.supporting_evidence && hyp.supporting_evidence.length > 0 && (
-                          <div className="p-2.5 rounded bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300 space-y-1">
+                        {(hyp.verified_evidence?.length ? hyp.verified_evidence : hyp.supporting_evidence)?.length > 0 && (
+                          <div className="p-2.5 rounded bg-slate-900/80 border border-emerald-900/60 text-[11px] text-slate-300 space-y-1">
                             <span className="font-semibold text-emerald-400 block uppercase tracking-wider text-[10px]">
-                              Supporting Evidence:
+                              Verified Log / Code Evidence:
                             </span>
                             <ul className="space-y-0.5">
-                              {hyp.supporting_evidence.map((ev, i) => (
+                              {(hyp.verified_evidence?.length ? hyp.verified_evidence : hyp.supporting_evidence).map((ev, i) => (
                                 <li key={i} className="flex items-start gap-1">
                                   <span className="text-emerald-400">•</span>
-                                  <span>{ev}</span>
+                                  <span className="break-all">{ev}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {hyp.assumptions && hyp.assumptions.length > 0 && (
+                          <div className="p-2.5 rounded bg-slate-900/80 border border-indigo-900/60 text-[11px] text-slate-300 space-y-1">
+                            <span className="font-semibold text-indigo-300 block uppercase tracking-wider text-[10px]">
+                              AI / Heuristic Assumptions (Unverified):
+                            </span>
+                            <ul className="space-y-0.5">
+                              {hyp.assumptions.map((asm, i) => (
+                                <li key={i} className="flex items-start gap-1">
+                                  <span className="text-indigo-400">•</span>
+                                  <span>{asm}</span>
                                 </li>
                               ))}
                             </ul>
@@ -495,9 +599,9 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                         )}
 
                         {hyp.missing_information && hyp.missing_information.length > 0 && (
-                          <div className="p-2.5 rounded bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300 space-y-1">
+                          <div className="p-2.5 rounded bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300 space-y-1 md:col-span-2">
                             <span className="font-semibold text-amber-400 block uppercase tracking-wider text-[10px]">
-                              Missing Information Needed:
+                              Missing Information Needed for Confirmation:
                             </span>
                             <ul className="space-y-0.5">
                               {hyp.missing_information.map((mi, i) => (
@@ -709,30 +813,124 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                 ))}
               </div>
 
-              {/* Agent execution trace timings */}
+              {/* Agent-by-Agent Execution Timeline */}
               {traces.length > 0 && (
-                <div className="mt-6 pt-4 border-t border-slate-800 space-y-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
-                    Agent Execution Telemetry
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    {traces.map((tr, i) => (
-                      <div
-                        key={i}
-                        className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between"
-                      >
-                        <div>
-                          <div className="font-semibold text-slate-200 text-[11px]">{tr.agent_name}</div>
-                          <div className="text-[10px] text-slate-500">{tr.message}</div>
-                        </div>
-                        <div className="text-right">
-                          <span className="font-mono text-[11px] text-cyan-400">
-                            {Math.round(tr.execution_time_ms)}ms
-                          </span>
-                          <div className="text-[10px] text-emerald-400 font-mono">{tr.status}</div>
-                        </div>
+                <div className="mt-6 pt-4 border-t border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                      Agent-by-Agent Execution Timeline
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      Total: {Math.round(traces.reduce((s, t) => s + t.execution_time_ms, 0))}ms
+                    </span>
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    {(() => {
+                      const maxMs = Math.max(1, ...traces.map((t) => t.execution_time_ms));
+                      return traces.map((tr, i) => {
+                        const pct = Math.max(6, Math.round((tr.execution_time_ms / maxMs) * 100));
+                        return (
+                          <div
+                            key={i}
+                            className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="font-semibold text-slate-200 text-[11px]">
+                                  0{i + 1}. {tr.agent_name}
+                                </div>
+                                <div className="text-[10px] text-slate-500">{tr.message}</div>
+                              </div>
+                              <div className="text-right flex-shrink-0">
+                                <span className="font-mono text-[11px] text-cyan-400">
+                                  {tr.execution_time_ms.toFixed(1)}ms
+                                </span>
+                                <div
+                                  className={`text-[10px] font-mono ${
+                                    tr.status === 'FAILED' ? 'text-rose-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {tr.status}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                              <div
+                                className={`h-full ${tr.status === 'FAILED' ? 'bg-rose-500' : 'bg-cyan-500'}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: FULL REPORT */}
+          {activeTab === 'report' && (
+            <div className="space-y-4">
+              {!report ? (
+                <div className="p-8 border border-dashed border-slate-800 rounded-xl text-center space-y-3">
+                  <FileText className="w-8 h-8 text-slate-600 mx-auto" />
+                  <div className="text-xs text-slate-300 font-medium">
+                    {workflowResult?.report_status === 'FAILED'
+                      ? `Report generation failed: ${workflowResult.report_error || 'Unknown error'}`
+                      : 'No report has been generated for this incident yet.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => (onRetryReport ? onRetryReport(incident) : onInvestigate(incident))}
+                    disabled={investigating}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{workflowResult?.report_status === 'FAILED' ? 'Retry Report Generation' : 'Generate Report'}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
+                          Incident Report • {report.report_id}
+                        </span>
+                        <h3 className="text-sm font-bold text-white">{report.title}</h3>
                       </div>
-                    ))}
+                      <span className="text-[11px] font-mono text-slate-400">
+                        Generated: {report.generated_at}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{report.executive_summary}</p>
+                  </div>
+
+                  {/* Verification Checklist */}
+                  {report.proposed_fixes.some((f) => f.verification_steps?.length > 0) && (
+                    <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400 block">
+                        Verification Checklist
+                      </span>
+                      <ul className="space-y-1 text-xs text-slate-300">
+                        {report.proposed_fixes.flatMap((f) => f.verification_steps || []).map((step, i) => (
+                          <li key={i} className="flex items-start gap-2">
+                            <span className="text-emerald-400 font-mono">[ ]</span>
+                            <span>{step}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Uncertainty & Next Steps */}
+                  <div className="p-4 rounded-xl bg-amber-950/20 border border-amber-900/50 text-xs text-amber-200/90 space-y-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-400 block">
+                      Reliability &amp; Uncertainty Notes
+                    </span>
+                    <p className="leading-relaxed">{report.uncertainty_notes}</p>
                   </div>
                 </div>
               )}

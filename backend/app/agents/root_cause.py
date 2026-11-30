@@ -2,7 +2,7 @@
 from typing import Dict, Any, List
 import uuid
 from app.agents.base import BaseAgent
-from app.models.schemas import Hypothesis, Incident
+from app.models.schemas import AgentHandoffSummary, Hypothesis, Incident
 from app.services.llm_service import llm_service
 
 class RootCauseAnalysisAgent(BaseAgent):
@@ -42,20 +42,40 @@ class RootCauseAnalysisAgent(BaseAgent):
         structured_hypotheses: List[Hypothesis] = []
 
         for idx, h in enumerate(raw_hypotheses, start=1):
+            supporting = h.get("supporting_evidence", [])
+            verified = h.get("verified_evidence") or supporting
+            assumptions = h.get("assumptions", [])
             structured_hypotheses.append(Hypothesis(
                 id=f"hyp_{uuid.uuid4().hex[:8]}",
                 rank=h.get("rank", idx),
                 title=h.get("title", f"Hypothesis {idx}"),
                 description=h.get("description", ""),
-                supporting_evidence=h.get("supporting_evidence", []),
+                supporting_evidence=supporting,
+                verified_evidence=verified,
+                assumptions=assumptions,
                 missing_information=h.get("missing_information", []),
                 confidence_score=float(h.get("confidence_score", 0.75)),
                 confidence_basis=h.get("confidence_basis", "Heuristic error signature matching"),
+                confidence_factors=h.get("confidence_factors", {}),
                 is_confirmed=False  # Strict requirement: Never claim confirmed without telemetry
             ))
 
+        structured_hypotheses.sort(key=lambda item: item.rank)
         state["hypotheses"] = structured_hypotheses
         state["analysis_mode"] = analysis_result.get("analysis_mode", "fallback_deterministic")
         state["raw_analysis_result"] = analysis_result
+
+        handoffs = state.setdefault("handoffs", [])
+        handoffs.append(
+            AgentHandoffSummary(
+                from_agent=self.name,
+                to_agent="Solution Generation Agent",
+                extracted_signals={
+                    "analysis_mode": state["analysis_mode"],
+                    "hypotheses_count": len(structured_hypotheses),
+                    "top_confidence": structured_hypotheses[0].confidence_score if structured_hypotheses else 0.0,
+                },
+            ).model_dump()
+        )
 
         return state

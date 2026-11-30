@@ -17,3 +17,21 @@ def setup_test_environment(tmp_path):
     clear_all_data()
     yield
     clear_all_data()
+
+
+def auth_client(email: str = "test_runner@example.com"):
+    """Return a TestClient authenticated with a fresh test user session."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Test Runner",
+            "email": email,
+            "password": "TestPassword123",
+            "accept_terms": True,
+        },
+    )
+    return client

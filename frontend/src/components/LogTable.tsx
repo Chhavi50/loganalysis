@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Search, ChevronDown, ChevronRight, Terminal, Loader2 } from 'lucide-react';
 import type { LogEntry, LogLevel } from '../types';
 
@@ -14,15 +14,25 @@ export const LogTable: React.FC<LogTableProps> = ({ logs, loading, onFilterChang
   const [selectedSeverity, setSelectedSeverity] = useState('ALL');
   const [selectedService, setSelectedService] = useState('ALL');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setSearch(val);
-    onFilterChange({
-      search: val,
-      severity: selectedSeverity,
-      service: selectedService
-    });
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      onFilterChange({
+        search: val,
+        severity: selectedSeverity,
+        service: selectedService
+      });
+    }, 250);
   };
 
   const handleSeverityTab = (sev: string) => {

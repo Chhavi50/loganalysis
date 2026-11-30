@@ -17,6 +17,18 @@ async def test_health_check_endpoint():
 async def test_load_sample_and_investigate_flow():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 0. Register and authenticate
+        reg_resp = await client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "API Integration User",
+                "email": "api_flow@example.com",
+                "password": "TestPassword123",
+                "accept_terms": True,
+            },
+        )
+        assert reg_resp.status_code == 201
+
         # 1. Reset database
         reset_resp = await client.post("/api/reset")
         assert reset_resp.status_code == 200

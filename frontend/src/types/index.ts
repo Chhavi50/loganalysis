@@ -46,9 +46,12 @@ export interface Hypothesis {
   title: string;
   description: string;
   supporting_evidence: string[];
+  verified_evidence?: string[];
+  assumptions?: string[];
   missing_information: string[];
   confidence_score: number;
   confidence_basis: string;
+  confidence_factors?: Record<string, unknown>;
   is_confirmed: boolean;
 }
 
@@ -145,6 +148,8 @@ export interface WorkflowExecutionResponse {
   code_context: CodeContextResult;
   proposed_fixes: ProposedFix[];
   report: IncidentReport | null;
+  report_status?: 'GENERATED' | 'FAILED';
+  report_error?: string | null;
   errors: string[];
 }
 
@@ -157,4 +162,87 @@ export interface LogUploadResponse {
   warning_count: number;
   incidents_detected: number;
   incidents: Incident[];
+}
+
+export interface EndpointMetric {
+  endpoint: string;
+  count: number;
+  errors: number;
+  avg_ms: number;
+  max_ms: number;
+}
+
+export interface AgentMetric {
+  agent_name: string;
+  executions: number;
+  successes: number;
+  failures: number;
+  avg_ms: number;
+  last_ms: number;
+}
+
+export interface TraceSpan {
+  trace_id: string;
+  span_id: string;
+  parent_span_id: string | null;
+  name: string;
+  status: string;
+  duration_ms: number;
+  timestamp: string;
+  attributes: Record<string, string>;
+}
+
+export interface ObservabilitySnapshot {
+  uptime_seconds: number;
+  api_metrics: {
+    total_requests: number;
+    error_requests: number;
+    avg_latency_ms: number;
+    p95_latency_ms: number;
+    endpoints: EndpointMetric[];
+  };
+  agent_metrics: AgentMetric[];
+  counters: {
+    total_agent_failures: number;
+    total_retries: number;
+    llm_calls: number;
+    llm_failures: number;
+    llm_fallbacks: number;
+  };
+  recent_traces: TraceSpan[];
+  prometheus_endpoint: string;
+}
+
+export interface ServiceHealthItem {
+  service: string;
+  health_status: 'CRITICAL' | 'DEGRADED' | 'HEALTHY';
+  total_logs: number;
+  error_logs: number;
+  warn_logs: number;
+  incident_count: number;
+  analyzed_count: number;
+  last_seen: string | null;
+}
+
+export interface ErrorFrequencyPoint {
+  bucket: string;
+  errors: number;
+  warnings: number;
+  info: number;
+}
+
+export interface UserProfile {
+  id: string;
+  full_name: string;
+  email: string;
+  role: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AnalyticsSnapshot {
+  service_health: ServiceHealthItem[];
+  error_frequency: ErrorFrequencyPoint[];
+  severity_distribution: Record<'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW', number>;
+  status_distribution: Record<string, number>;
 }

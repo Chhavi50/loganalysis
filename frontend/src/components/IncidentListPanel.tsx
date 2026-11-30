@@ -1,5 +1,5 @@
-import React from 'react';
-import { Flame, ShieldCheck, ArrowRight, Clock } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { Flame, ShieldCheck, ArrowRight, Clock, Search } from 'lucide-react';
 import type { Incident, SeverityLevel } from '../types';
 
 interface IncidentListPanelProps {
@@ -13,6 +13,26 @@ export const IncidentListPanel: React.FC<IncidentListPanelProps> = ({
   onSelectIncident,
   investigatingId,
 }) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [severityFilter, setSeverityFilter] = useState<string>('ALL');
+
+  const filteredIncidents = useMemo(() => {
+    return incidents.filter((inc) => {
+      if (severityFilter !== 'ALL' && inc.severity !== severityFilter) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          inc.title.toLowerCase().includes(q) ||
+          inc.service.toLowerCase().includes(q) ||
+          inc.detection_reason.toLowerCase().includes(q) ||
+          inc.id.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [incidents, searchQuery, severityFilter]);
   const getSeverityBadge = (severity: SeverityLevel) => {
     switch (severity) {
       case 'CRITICAL':
@@ -51,6 +71,34 @@ export const IncidentListPanel: React.FC<IncidentListPanelProps> = ({
         <span className="text-[11px] text-slate-400">Ranked by severity & impact</span>
       </div>
 
+      {/* Searchable Incident History Bar */}
+      {incidents.length > 0 && (
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search incidents by title, service, ID, or reason..."
+              className="w-full pl-8 pr-3 py-1.5 bg-slate-950/60 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition"
+            />
+          </div>
+          <select
+            aria-label="Filter incidents by severity"
+            value={severityFilter}
+            onChange={(e) => setSeverityFilter(e.target.value)}
+            className="px-2.5 py-1.5 bg-slate-950/60 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-cyan-500 transition"
+          >
+            <option value="ALL">All Severities</option>
+            <option value="CRITICAL">Critical</option>
+            <option value="HIGH">High</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
+          </select>
+        </div>
+      )}
+
       {/* Incidents List */}
       {incidents.length === 0 ? (
         <div className="py-12 px-6 border border-dashed border-slate-800 rounded-xl text-center">
@@ -60,9 +108,13 @@ export const IncidentListPanel: React.FC<IncidentListPanelProps> = ({
             Upload an application log or load a simulated demo scenario on the left to start anomaly detection.
           </p>
         </div>
+      ) : filteredIncidents.length === 0 ? (
+        <div className="py-8 px-4 border border-dashed border-slate-800 rounded-xl text-center text-xs text-slate-500">
+          No incidents match &quot;{searchQuery || severityFilter}&quot;.
+        </div>
       ) : (
         <div className="space-y-3">
-          {incidents.map((inc) => {
+          {filteredIncidents.map((inc) => {
             const isInvestigating = investigatingId === inc.id;
 
             return (

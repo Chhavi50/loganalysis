@@ -65,9 +65,18 @@ class Hypothesis(BaseModel):
     title: str
     description: str
     supporting_evidence: List[str] = Field(default_factory=list)
+    verified_evidence: List[str] = Field(
+        default_factory=list,
+        description="Direct log lines, line numbers, or code excerpts observed in the input"
+    )
+    assumptions: List[str] = Field(
+        default_factory=list,
+        description="Inferred causes or AI/heuristic assumptions not directly proven by logs"
+    )
     missing_information: List[str] = Field(default_factory=list)
     confidence_score: float = Field(..., ge=0.0, le=1.0, description="Heuristic or model confidence estimate")
     confidence_basis: str
+    confidence_factors: Dict[str, Any] = Field(default_factory=dict)
     is_confirmed: bool = Field(default=False, description="Never marked True without verified ground-truth telemetry")
 
 class CodeContextItem(BaseModel):
@@ -111,6 +120,13 @@ class AgentTrace(BaseModel):
     message: str
     timestamp: str
 
+
+class AgentHandoffSummary(BaseModel):
+    """Structured inter-agent handoff metadata passed through the orchestrator state."""
+    from_agent: str
+    to_agent: str
+    extracted_signals: Dict[str, Any] = Field(default_factory=dict)
+
 class IncidentReport(BaseModel):
     incident_id: str
     report_id: str
@@ -138,6 +154,8 @@ class WorkflowExecutionResponse(BaseModel):
     code_context: CodeContextResult
     proposed_fixes: List[ProposedFix]
     report: Optional[IncidentReport] = None
+    report_status: str = "GENERATED"  # "GENERATED" or "FAILED"
+    report_error: Optional[str] = None
     errors: List[str] = Field(default_factory=list)
 
 class LogUploadResponse(BaseModel):

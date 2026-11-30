@@ -122,10 +122,18 @@ def generate_markdown_report(report: IncidentReport) -> str:
         md.append(f"{hyp.description}\n")
         md.append(f"**Confidence Basis**: {hyp.confidence_basis}")
         md.append(f"**Status**: {'Confirmed' if hyp.is_confirmed else 'Suspected (Requires Verification)'}")
-        if hyp.supporting_evidence:
+        if hyp.verified_evidence:
+            md.append("**Verified Log/Code Evidence:**")
+            for ev in hyp.verified_evidence:
+                md.append(f"- {ev}")
+        elif hyp.supporting_evidence:
             md.append("**Supporting Evidence:**")
             for ev in hyp.supporting_evidence:
                 md.append(f"- {ev}")
+        if hyp.assumptions:
+            md.append("**AI / Heuristic Assumptions (Unverified):**")
+            for asm in hyp.assumptions:
+                md.append(f"- {asm}")
         if hyp.missing_information:
             md.append("**Missing Information Needed for Confirmation:**")
             for mi in hyp.missing_information:

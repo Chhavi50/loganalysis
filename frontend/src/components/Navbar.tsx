@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shield, RefreshCw, Trash2, Wifi, WifiOff } from 'lucide-react';
+import { Shield, RefreshCw, Trash2, Wifi, WifiOff, LogOut } from 'lucide-react';
 import type { HealthStatus } from '../types';
 
 interface NavbarProps {
@@ -8,6 +8,8 @@ interface NavbarProps {
   onRefresh: () => void;
   onOpenResetModal: () => void;
   loading: boolean;
+  userName?: string;
+  onLogout?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -16,6 +18,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onRefresh,
   onOpenResetModal,
   loading,
+  userName,
+  onLogout,
 }) => {
   return (
     <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 px-4 sm:px-6 py-3">
@@ -92,6 +96,21 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <Trash2 className="w-4 h-4" />
           </button>
+
+          {userName && onLogout && (
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
+              <span className="hidden sm:inline text-xs text-slate-300 font-medium">{userName}</span>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition"
+                title="Sign out"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </header>

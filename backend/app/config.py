@@ -1,6 +1,7 @@
 """Configuration management for AI DevOps Agent."""
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 # Base directories
@@ -10,6 +11,9 @@ SAMPLE_LOGS_DIR = ROOT_DIR / "sample_logs"
 SAMPLE_CODEBASE_DIR = ROOT_DIR / "sample_codebase"
 DEFAULT_DB_PATH = BASE_DIR / "devops_agent.db"
 
+# Load .env from project root if present (without overriding existing shell env vars)
+load_dotenv(dotenv_path=ROOT_DIR / ".env", override=False)
+
 class Settings(BaseModel):
     # Application Info
     app_name: str = "AI DevOps Agent"
@@ -18,14 +22,32 @@ class Settings(BaseModel):
     host: str = os.getenv("HOST", "127.0.0.1")
     port: int = int(os.getenv("PORT", "8000"))
     
-    # CORS
+    # CORS (explicit origins; override via CORS_ORIGINS comma-separated env var)
     cors_origins: list[str] = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "*"
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000",
+        ).split(",")
+        if origin.strip()
     ]
+
+    # Security & Rate Limiting
+    rate_limit_requests_per_minute: int = int(os.getenv("RATE_LIMIT_RPM", "120"))
+    admin_api_key: str = os.getenv("ADMIN_API_KEY", "")
+
+    # Authentication & Session Settings
+    session_cookie_name: str = os.getenv("SESSION_COOKIE_NAME", "devops_session")
+    session_ttl_seconds: int = int(os.getenv("SESSION_TTL_SECONDS", str(24 * 60 * 60)))  # 24h
+    session_remember_ttl_seconds: int = int(os.getenv("SESSION_REMEMBER_TTL_SECONDS", str(30 * 24 * 60 * 60)))  # 30d
+    reset_token_ttl_seconds: int = int(os.getenv("RESET_TOKEN_TTL_SECONDS", "900"))  # 15m
+
+    # Optional SMTP Configuration for Password Reset Emails
+    smtp_host: str = os.getenv("SMTP_HOST", "")
+    smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username: str = os.getenv("SMTP_USERNAME", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_from_email: str = os.getenv("SMTP_FROM_EMAIL", "")
     
     # Persistence
     database_path: str = str(DEFAULT_DB_PATH)

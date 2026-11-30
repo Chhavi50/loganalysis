@@ -2,7 +2,7 @@
 from typing import Dict, Any, List
 import re
 from app.agents.base import BaseAgent
-from app.models.schemas import CodeContextResult, Incident
+from app.models.schemas import AgentHandoffSummary, CodeContextResult, Incident
 from app.services.code_search import search_codebase_for_keywords
 
 class CodeContextAgent(BaseAgent):
@@ -60,5 +60,18 @@ class CodeContextAgent(BaseAgent):
             state["code_context_text"] = "\n\n".join(snippets_text)
         else:
             state["code_context_text"] = None
+
+        handoffs = state.setdefault("handoffs", [])
+        handoffs.append(
+            AgentHandoffSummary(
+                from_agent=self.name,
+                to_agent="Root Cause Analysis Agent",
+                extracted_signals={
+                    "code_context_available": result.available,
+                    "matched_files": [item.file_path for item in result.items],
+                    "keywords_used": result.search_keywords_used,
+                },
+            ).model_dump()
+        )
 
         return state

@@ -6,14 +6,23 @@ import { IncidentListPanel } from './components/IncidentListPanel';
 import { IncidentDetailModal } from './components/IncidentDetailModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { LogTable } from './components/LogTable';
-import { ChevronDown, ChevronUp, Terminal, AlertTriangle } from 'lucide-react';
+import { ObservabilityPanel } from './components/ObservabilityPanel';
+import { AnalyticsPanel } from './components/AnalyticsPanel';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthLayout } from './components/auth/AuthLayout';
+import { LoginPage } from './components/auth/LoginPage';
+import { SignupPage } from './components/auth/SignupPage';
+import { ForgotPasswordPage } from './components/auth/ForgotPasswordPage';
+import { ChevronDown, ChevronUp, Terminal, AlertTriangle, Loader2 } from 'lucide-react';
 import type {
+  AnalyticsSnapshot,
   DashboardSummary,
   HealthStatus,
   Incident,
   IncidentReport,
   LogEntry,
   LogUploadResponse,
+  ObservabilitySnapshot,
   WorkflowExecutionResponse,
 } from './types';
 import {
@@ -21,13 +30,18 @@ import {
   fetchDashboard,
   fetchIncidents,
   fetchLogs,
+  fetchAnalytics,
+  fetchObservability,
   loadSampleLog,
   runInvestigation,
+  retryIncidentReport,
   fetchIncidentReport,
   resetSystemData,
+  UnauthorizedError,
 } from './services/api';
 
-export function App() {
+function AuthenticatedDashboard() {
+  const { user, logout } = useAuth();
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
@@ -36,6 +50,8 @@ export function App() {
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [report, setReport] = useState<IncidentReport | null>(null);
   const [workflowResult, setWorkflowResult] = useState<WorkflowExecutionResponse | null>(null);
+  const [observability, setObservability] = useState<ObservabilitySnapshot | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsSnapshot | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [purging, setPurging] = useState(false);
@@ -43,6 +59,34 @@ export function App() {
   const [showResetModal, setShowResetModal] = useState(false);
   const [showLogInspector, setShowLogInspector] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Refresh dashboard data without redundant health check
+  const refreshDashboardData = useCallback(async () => {
+    const [dashData, incData, logData, obsData, analyticsData] = await Promise.all([
+      fetchDashboard(),
+      fetchIncidents(),
+      fetchLogs({ limit: 100 }),
+      fetchObservability().catch(() => null),
+      fetchAnalytics().catch(() => null),
+    ]);
+    setSummary(dashData);
+    setIncidents(incData);
+    setLogs(logData.logs);
+    setObservability(obsData);
+    setAnalytics(analyticsData);
+
+    setSelectedIncident((prevSelected) => {
+      if (!prevSelected) return null;
+      const refreshed = incData.find((i) => i.id === prevSelected.id);
+      if (refreshed) {
+        fetchIncidentReport(refreshed.id)
+          .then((rep) => setReport(rep))
+          .catch(() => {});
+        return refreshed;
+      }
+      return prevSelected;
+    });
+  }, []);
 
   // Load initial data and verify backend health
   const loadData = useCallback(async () => {
@@ -65,36 +109,20 @@ export function App() {
       return;
     }
 
-    // 2. Fetch dashboard metrics, incidents, and logs
+    // 2. Fetch dashboard metrics, incidents, logs, analytics, and observability snapshot
     try {
-      const [dashData, incData, logData] = await Promise.all([
-        fetchDashboard(),
-        fetchIncidents(),
-        fetchLogs({ limit: 100 }),
-      ]);
-      setSummary(dashData);
-      setIncidents(incData);
-      setLogs(logData.logs);
-
-      // If an incident is currently selected, refresh its data in place
-      setSelectedIncident((prevSelected) => {
-        if (!prevSelected) return null;
-        const refreshed = incData.find((i) => i.id === prevSelected.id);
-        if (refreshed) {
-          fetchIncidentReport(refreshed.id)
-            .then((rep) => setReport(rep))
-            .catch(() => {});
-          return refreshed;
-        }
-        return prevSelected;
-      });
+      await refreshDashboardData();
     } catch (err: any) {
+      if (err instanceof UnauthorizedError) {
+        await logout();
+        return;
+      }
       console.error('Failed to load dashboard data:', err);
       setErrorMessage(err.message || 'Error loading dashboard data');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshDashboardData, logout]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -147,14 +175,23 @@ export function App() {
       if (result.report) {
         setReport(result.report);
       }
+      if (result.report_status === 'FAILED') {
+        setErrorMessage(
+          `Analysis finished, but report generation failed: ${result.report_error || 'Unknown error'}`
+        );
+      }
 
-      // Refresh incident list and summary
-      const [updatedIncidents, updatedDash] = await Promise.all([
+      // Refresh incident list, summary, analytics, and observability snapshot
+      const [updatedIncidents, updatedDash, updatedObs, updatedAnalytics] = await Promise.all([
         fetchIncidents(),
         fetchDashboard(),
+        fetchObservability().catch(() => null),
+        fetchAnalytics().catch(() => null),
       ]);
       setIncidents(updatedIncidents);
       setSummary(updatedDash);
+      if (updatedObs) setObservability(updatedObs);
+      if (updatedAnalytics) setAnalytics(updatedAnalytics);
 
       // Update selected incident state with latest status
       const updatedCurrent = updatedIncidents.find((i) => i.id === inc.id);
@@ -162,7 +199,28 @@ export function App() {
         setSelectedIncident(updatedCurrent);
       }
     } catch (err: any) {
-      alert(`Investigation workflow failed: ${err.message}`);
+      setErrorMessage(`Investigation workflow failed: ${err.message}`);
+    } finally {
+      setInvestigatingId(null);
+    }
+  };
+
+  // Retry report generation for an incident
+  const handleRetryReport = async (inc: Incident) => {
+    setInvestigatingId(inc.id);
+    setErrorMessage(null);
+    try {
+      const result = await retryIncidentReport(inc.id);
+      setWorkflowResult(result);
+      if (result.report) {
+        setReport(result.report);
+      }
+      if (result.report_status === 'FAILED') {
+        setErrorMessage(`Report retry failed: ${result.report_error || 'Unknown error'}`);
+      }
+      await refreshDashboardData();
+    } catch (err: any) {
+      setErrorMessage(`Report retry failed: ${err.message}`);
     } finally {
       setInvestigatingId(null);
     }
@@ -174,7 +232,7 @@ export function App() {
     setErrorMessage(null);
     try {
       const resp = await loadSampleLog(sampleName);
-      await loadData();
+      await refreshDashboardData();
       // Auto-open first detected incident if available
       if (resp.incidents && resp.incidents.length > 0) {
         handleSelectIncident(resp.incidents[0]);
@@ -188,7 +246,7 @@ export function App() {
 
   // Handle file upload success
   const handleUploadSuccess = async (resp: LogUploadResponse) => {
-    await loadData();
+    await refreshDashboardData();
     if (resp.incidents && resp.incidents.length > 0) {
       handleSelectIncident(resp.incidents[0]);
     }
@@ -205,7 +263,7 @@ export function App() {
       setWorkflowResult(null);
       await loadData();
     } catch (err: any) {
-      alert(`Purge failed: ${err.message}`);
+      setErrorMessage(`Purge failed: ${err.message}`);
     } finally {
       setPurging(false);
     }
@@ -230,6 +288,8 @@ export function App() {
         onRefresh={loadData}
         onOpenResetModal={() => setShowResetModal(true)}
         loading={loading}
+        userName={user?.full_name}
+        onLogout={() => void logout()}
       />
 
       {/* Main Container */}
@@ -265,6 +325,9 @@ export function App() {
 
         {/* Summary Metrics Row: Exactly 4 Compact Metrics */}
         <MetricsCards summary={summary} />
+
+        {/* Historical Incident Analytics, Error Frequency & Service Health */}
+        <AnalyticsPanel analytics={analytics} />
 
         {/* Main Workspace: Two-Column Layout on Desktop */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -321,6 +384,9 @@ export function App() {
             )}
           </div>
         </section>
+
+        {/* System Observability & Telemetry */}
+        <ObservabilityPanel telemetry={observability} />
       </main>
 
       {/* Incident Detail Modal / Drawer */}
@@ -331,6 +397,7 @@ export function App() {
         isOpen={Boolean(selectedIncident)}
         onClose={handleCloseDetailModal}
         onInvestigate={handleInvestigate}
+        onRetryReport={handleRetryReport}
         investigating={investigatingId === selectedIncident?.id}
       />
 
@@ -347,9 +414,52 @@ export function App() {
 
       {/* Minimal Clean Footer */}
       <footer className="border-t border-slate-800/80 bg-slate-950/80 py-4 px-6 text-center text-xs text-slate-500 font-mono">
-        AI DevOps Agent • Multi-Agent Intelligent Log Monitoring & Root Cause Analysis • MVP
+        AI DevOps Agent • Multi-Agent Intelligent Log Monitoring & Root Cause Analysis
       </footer>
     </div>
+  );
+}
+
+function AuthGate() {
+  const { user, authLoading } = useAuth();
+  const [authView, setAuthView] = useState<'login' | 'signup' | 'forgot'>('login');
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#0a0c10] text-zinc-300 flex items-center justify-center gap-2 text-xs font-mono">
+        <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+        <span>Verifying authenticated session...</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthLayout>
+        {authView === 'login' && (
+          <LoginPage
+            onSwitchToSignup={() => setAuthView('signup')}
+            onSwitchToForgot={() => setAuthView('forgot')}
+          />
+        )}
+        {authView === 'signup' && (
+          <SignupPage onSwitchToLogin={() => setAuthView('login')} />
+        )}
+        {authView === 'forgot' && (
+          <ForgotPasswordPage onBackToLogin={() => setAuthView('login')} />
+        )}
+      </AuthLayout>
+    );
+  }
+
+  return <AuthenticatedDashboard />;
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <AuthGate />
+    </AuthProvider>
   );
 }
 
