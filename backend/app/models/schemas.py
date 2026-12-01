@@ -42,6 +42,34 @@ class LogEntry(BaseModel):
     line_number: int = 1
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
+class IncidentAssignment(BaseModel):
+    incident_id: str
+    assigned_to_user_id: str
+    assigned_to_name: str
+    assigned_to_email: str
+    assigned_by_user_id: Optional[str] = None
+    assigned_at: str
+
+
+class AssignIncidentRequest(BaseModel):
+    assigned_to_user_id: str
+
+
+class IncidentComment(BaseModel):
+    id: str
+    incident_id: str
+    user_id: str
+    author_name: str
+    author_email: str
+    content: str
+    created_at: str
+    updated_at: str
+
+
+class CommentPayload(BaseModel):
+    content: str = Field(..., min_length=1, max_length=2000)
+
+
 class Incident(BaseModel):
     id: str
     title: str
@@ -58,6 +86,7 @@ class Incident(BaseModel):
     ml_model_used: Optional[str] = "None (Rule-based / statistical threshold only)"
     evidence_log_ids: List[str] = Field(default_factory=list)
     evidence_logs: List[LogEntry] = Field(default_factory=list)
+    assignment: Optional[IncidentAssignment] = None
 
 class Hypothesis(BaseModel):
     id: str

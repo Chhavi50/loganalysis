@@ -53,7 +53,7 @@ describe('Authentication UI & Protected Routes', () => {
     expect(await screen.findByText(/You must accept the Terms/i)).toBeTruthy();
   });
 
-  it('redirects unauthenticated users to the login screen instead of loading dashboard', async () => {
+  it('shows public landing page to unauthenticated users and navigates to login', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ detail: 'Not authenticated' }), { status: 401 })
     );
@@ -61,8 +61,11 @@ describe('Authentication UI & Protected Routes', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('Sign in to your workspace')).toBeTruthy();
+      expect(screen.getByText('Detect. Investigate. Secure. Resolve.')).toBeTruthy();
     });
     expect(screen.queryByText('Total Logs Processed')).toBeNull();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^Login$/i })[0]);
+    expect(await screen.findByText('Sign in to your workspace')).toBeTruthy();
   });
 });

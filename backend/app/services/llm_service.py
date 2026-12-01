@@ -53,6 +53,10 @@ class LLMService:
                         return result
                     except Exception as e:
                         telemetry.record_llm_call(self.provider, "error")
+                        safe_err = str(e)
+                        for secret in (self.gemini_key, self.openai_key):
+                            if secret:
+                                safe_err = safe_err.replace(secret, "[REDACTED]")
                         if attempt < max_attempts:
                             telemetry.record_retry("llm_service", self.provider)
                             log_event(
@@ -61,16 +65,16 @@ class LLMService:
                                 "LLM invocation failed; retrying",
                                 provider=self.provider,
                                 attempt=attempt,
-                                error=str(e),
+                                error=safe_err,
                             )
                         else:
-                            span.set_status(StatusCode.ERROR, str(e))
+                            span.set_status(StatusCode.ERROR, safe_err)
                             log_event(
                                 logger,
                                 logging.WARNING,
                                 "External LLM invocation failed after retries; falling back to deterministic heuristics",
                                 provider=self.provider,
-                                error=str(e),
+                                error=safe_err,
                             )
 
         # Fallback deterministic analysis
@@ -141,8 +145,12 @@ Respond ONLY with valid JSON matching this schema exactly (no markdown fences):
         evidence_logs: List[str],
         code_context: Optional[str]
     ) -> Dict[str, Any]:
-        """Call Google Gemini REST API."""
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent?key={self.gemini_key}"
+        """Call Google Gemini REST API using header-based authentication."""
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
+        headers = {
+            "x-goog-api-key": self.gemini_key,
+            "Content-Type": "application/json",
+        }
         prompt = self._build_analysis_prompt(incident_title, service, severity, evidence_logs, code_context)
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -150,7 +158,7 @@ Respond ONLY with valid JSON matching this schema exactly (no markdown fences):
         }
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
             raw_text = data["candidates"][0]["content"]["parts"][0]["text"]

@@ -2,14 +2,15 @@
 import logging
 import time
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
 from app.database import init_db
 from app.api.routes import router
 from app.api.auth_routes import auth_router
-from app.security import rate_limiter
+from app.api.security_routes import security_router
+from app.security import rate_limiter, verify_admin_access
 from app.observability import (
     StatusCode,
     configure_logging,
@@ -36,11 +37,15 @@ async def lifespan(app: FastAPI):
     # Shutdown logic (if any)
 
 
+is_prod = settings.app_env == "production"
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="Multi-Agent Generative AI for Intelligent Log Monitoring, Anomaly Detection, Root Cause Analysis, and Fix Recommendation.",
-    lifespan=lifespan
+    lifespan=lifespan,
+    docs_url=None if is_prod else "/docs",
+    redoc_url=None if is_prod else "/redoc",
+    openapi_url=None if is_prod else "/openapi.json",
 )
 
     # CORS configuration (uses explicit configured origins)
@@ -48,7 +53,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -70,7 +75,12 @@ async def observability_middleware(request: Request, call_next):
     # Rate limit check (exempt health and Prometheus scrape endpoints)
     rate_remaining = None
     if raw_path not in ("/api/health", "/metrics"):
-        client_ip = request.client.host if request.client else "unknown"
+        forwarded_for = request.headers.get("x-forwarded-for", "")
+        client_ip = (
+            forwarded_for.split(",")[0].strip()
+            if forwarded_for
+            else (request.client.host if request.client else "unknown")
+        )
         allowed, rate_remaining, retry_after = rate_limiter.allow_request(client_ip)
         if not allowed:
             return JSONResponse(
@@ -139,7 +149,7 @@ async def observability_middleware(request: Request, call_next):
         return response
 
 
-@app.get("/metrics", include_in_schema=False)
+@app.get("/metrics", include_in_schema=False, dependencies=[Depends(verify_admin_access)])
 def prometheus_metrics():
     """Expose Prometheus metrics in text exposition format."""
     payload, content_type = render_prometheus_metrics()
@@ -148,6 +158,7 @@ def prometheus_metrics():
 
 # Mount API routers
 app.include_router(auth_router)
+app.include_router(security_router)
 app.include_router(router)
 
 @app.get("/")
@@ -155,10 +166,10 @@ def read_root():
     return {
         "app": settings.app_name,
         "version": settings.app_version,
-        "docs_url": "/docs",
+        "docs_url": None if is_prod else "/docs",
         "health_check": "/api/health"
     }
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host=settings.host, port=settings.port, reload=True)
+    uvicorn.run("app.main:app", host=settings.host, port=settings.port, reload=(settings.app_env != "production"))

@@ -10,9 +10,11 @@ from app.agents.reporting import ReportingAgent
 from app.models.schemas import Incident, WorkflowExecutionResponse
 from app.database import (
     save_batch, save_parsed_logs, save_incident,
-    get_incident_by_id, update_incident_status, save_incident_report
+    get_incident_by_id, update_incident_status, save_incident_report,
+    save_security_alerts
 )
 from app.observability import StatusCode, get_tracer, telemetry
+from app.services.security_detector import detect_security_alerts
 
 tracer = get_tracer("app.orchestrator")
 
@@ -66,6 +68,14 @@ class DevOpsOrchestrator:
             # Save detected incidents in SQLite
             for inc in state.get("incidents", []):
                 save_incident(inc.model_dump(), user_id=user_id)
+
+            # Security Center scan (separate from operational incidents; deduplicated & sanitized)
+            sec_alerts = detect_security_alerts(
+                state["log_entries"], batch_id=batch_id, user_id=user_id
+            )
+            if sec_alerts:
+                save_security_alerts(sec_alerts)
+            state["security_alerts_count"] = len(sec_alerts)
 
             telemetry.record_ingestion(len(state["log_entries"]), state.get("incidents", []))
             span.set_attribute("logs.parsed_count", len(state["log_entries"]))

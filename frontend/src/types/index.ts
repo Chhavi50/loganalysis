@@ -11,6 +11,13 @@ export interface HealthStatus {
   max_upload_size_mb: number;
 }
 
+export interface LogBatchItem {
+  id: string;
+  filename: string;
+  total_lines: number;
+  created_at: string;
+}
+
 export interface LogEntry {
   id: string;
   timestamp: string;
@@ -20,6 +27,56 @@ export interface LogEntry {
   raw_log: string;
   line_number: number;
   metadata: Record<string, any>;
+}
+
+export interface IncidentAssignment {
+  incident_id: string;
+  assigned_to_user_id: string;
+  assigned_to_name: string;
+  assigned_to_email: string;
+  assigned_by_user_id?: string | null;
+  assigned_at: string;
+}
+
+export interface IncidentComment {
+  id: string;
+  incident_id: string;
+  user_id: string;
+  author_name: string;
+  author_email: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssignableUser {
+  id: string;
+  full_name: string;
+  email: string;
+}
+
+export interface ServiceHealthScoreItem {
+  service_name: string;
+  health_score: number;
+  health_status: 'HEALTHY' | 'DEGRADED' | 'CRITICAL';
+  total_incidents: number;
+  critical_incidents: number;
+  recent_error_count: number;
+  last_incident_timestamp: string | null;
+  window_hours: number;
+  total_penalty: number;
+  severity_breakdown: Record<'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW', number>;
+  penalty_breakdown: Record<'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW', number>;
+  affecting_incidents: Array<{
+    id: string;
+    title: string;
+    severity: string;
+    status: string;
+    penalty_points: number;
+    created_at: string;
+  }>;
+  explanation: string;
+  suggested_actions: string[];
 }
 
 export interface Incident {
@@ -38,6 +95,7 @@ export interface Incident {
   ml_model_used: string;
   evidence_log_ids: string[];
   evidence_logs: LogEntry[];
+  assignment?: IncidentAssignment | null;
 }
 
 export interface Hypothesis {
@@ -238,6 +296,39 @@ export interface UserProfile {
   role: string;
   created_at: string;
   updated_at: string;
+}
+
+export type SecurityAlertStatus = 'New' | 'Investigating' | 'Resolved' | 'False Positive';
+
+export interface SecurityAlert {
+  id: string;
+  user_id?: string | null;
+  batch_id?: string | null;
+  category: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  timestamp: string;
+  source_ip: string | null;
+  service: string;
+  sanitized_evidence: string;
+  detection_rule: string;
+  explanation: string;
+  recommended_steps: string[];
+  status: SecurityAlertStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SecuritySummary {
+  total_alerts: number;
+  critical_alerts: number;
+  high_alerts: number;
+  suspicious_ip_count: number;
+  suspicious_ips: string[];
+  category_distribution: Record<string, number>;
+  status_distribution: Record<string, number>;
+  severity_distribution: Record<string, number>;
+  trends: Array<{ bucket: string; count: number }>;
+  recent_events: SecurityAlert[];
 }
 
 export interface AnalyticsSnapshot {

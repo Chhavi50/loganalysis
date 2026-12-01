@@ -1,6 +1,8 @@
 """FastAPI router endpoints for AI DevOps Agent (Auth-Protected & User-Isolated)."""
 import os
 import json
+import uuid
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query, Response
 
@@ -8,17 +10,20 @@ from app.auth import get_current_user
 from app.config import settings
 from app.security import read_upload_with_limit, sanitize_filename, verify_admin_access
 from app.models.schemas import (
-    Incident, IncidentReport,
+    AssignIncidentRequest, CommentPayload, Incident, IncidentAssignment, IncidentComment, IncidentReport,
     LogUploadResponse, DashboardSummary, WorkflowExecutionResponse
 )
 from app.database import (
-    get_all_logs, get_all_incidents, get_incident_by_id,
+    get_all_logs, get_user_batches, get_all_incidents, get_incident_by_id,
     get_incident_report, get_all_incident_reports, get_dashboard_metrics, get_analytics_summary,
-    clear_all_data, get_logs_by_ids
+    clear_all_data, get_logs_by_ids,
+    list_registered_users, get_user_by_id, assign_incident, unassign_incident, get_incident_assignment,
+    create_incident_comment, get_incident_comments, get_comment_by_id, update_incident_comment, delete_incident_comment
 )
 from app.orchestrator.workflow import orchestrator
 from app.agents.reporting import generate_markdown_report
 from app.observability import telemetry
+from app.services.health_score import compute_all_services_health
 
 router = APIRouter(prefix="/api")
 
@@ -43,6 +48,13 @@ async def get_dashboard(current_user: dict = Depends(get_current_user)):
     return DashboardSummary(**metrics)
 
 
+@router.get("/batches")
+async def list_upload_batches(current_user: dict = Depends(get_current_user)):
+    """Retrieve upload batch history for the authenticated user."""
+    batches = get_user_batches(user_id=current_user["id"])
+    return {"batches": batches, "count": len(batches)}
+
+
 @router.get("/logs")
 async def list_logs(
     limit: int = Query(200, ge=1, le=1000),
@@ -50,6 +62,8 @@ async def list_logs(
     severity: Optional[str] = Query(None),
     service: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     current_user: dict = Depends(get_current_user),
 ):
     """Retrieve ingested logs for the authenticated user with filtering and pagination."""
@@ -59,6 +73,8 @@ async def list_logs(
         severity=severity,
         service=service,
         search=search,
+        start_date=start_date,
+        end_date=end_date,
         user_id=current_user["id"],
     )
     return {"logs": logs, "count": len(logs), "offset": offset, "limit": limit}
@@ -176,6 +192,136 @@ async def get_incident(incident_id: str, current_user: dict = Depends(get_curren
     return Incident(**inc_data)
 
 
+@router.get("/users")
+async def get_users_for_assignment(current_user: dict = Depends(get_current_user)):
+    """List registered users available for incident assignment."""
+    return {"users": list_registered_users()}
+
+
+@router.get("/incidents/{incident_id}/assignment")
+async def read_incident_assignment(incident_id: str, current_user: dict = Depends(get_current_user)):
+    """Retrieve current assignment for an incident."""
+    inc_data = get_incident_by_id(incident_id, user_id=current_user["id"])
+    if not inc_data:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+    assignment = get_incident_assignment(incident_id)
+    return {"assigned": assignment is not None, "assignment": assignment}
+
+
+@router.post("/incidents/{incident_id}/assign", response_model=IncidentAssignment)
+@router.put("/incidents/{incident_id}/assign", response_model=IncidentAssignment)
+async def assign_or_reassign_incident(
+    incident_id: str,
+    payload: AssignIncidentRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Assign or reassign an incident to a registered user."""
+    inc_data = get_incident_by_id(incident_id, user_id=current_user["id"])
+    if not inc_data:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+
+    target_user = get_user_by_id(payload.assigned_to_user_id)
+    if not target_user:
+        raise HTTPException(status_code=404, detail=f"User '{payload.assigned_to_user_id}' not found.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    assignment = assign_incident(
+        incident_id=incident_id,
+        assigned_to_user_id=target_user["id"],
+        assigned_by_user_id=current_user["id"],
+        assigned_at=now_iso,
+    )
+    return IncidentAssignment(**assignment)
+
+
+@router.delete("/incidents/{incident_id}/assign")
+async def remove_incident_assignment(incident_id: str, current_user: dict = Depends(get_current_user)):
+    """Remove assignment from an incident."""
+    inc_data = get_incident_by_id(incident_id, user_id=current_user["id"])
+    if not inc_data:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+    unassign_incident(incident_id)
+    return {"status": "success", "assigned": False, "assignment": None}
+
+
+@router.get("/incidents/{incident_id}/comments", response_model=List[IncidentComment])
+async def list_incident_comments(incident_id: str, current_user: dict = Depends(get_current_user)):
+    """Retrieve comments for an incident in chronological order."""
+    inc_data = get_incident_by_id(incident_id, user_id=current_user["id"])
+    if not inc_data:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+    return [IncidentComment(**c) for c in get_incident_comments(incident_id)]
+
+
+@router.post("/incidents/{incident_id}/comments", response_model=IncidentComment, status_code=201)
+async def add_incident_comment(
+    incident_id: str,
+    payload: CommentPayload,
+    current_user: dict = Depends(get_current_user),
+):
+    """Add a comment to an incident."""
+    inc_data = get_incident_by_id(incident_id, user_id=current_user["id"])
+    if not inc_data:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+    cleaned = payload.content.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Comment content cannot be empty.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    created = create_incident_comment(
+        comment_id=f"cmt_{uuid.uuid4().hex[:12]}",
+        incident_id=incident_id,
+        user_id=current_user["id"],
+        content=cleaned,
+        now_iso=now_iso,
+    )
+    return IncidentComment(**created)
+
+
+@router.put("/incidents/{incident_id}/comments/{comment_id}", response_model=IncidentComment)
+async def edit_incident_comment(
+    incident_id: str,
+    comment_id: str,
+    payload: CommentPayload,
+    current_user: dict = Depends(get_current_user),
+):
+    """Edit own comment on an incident."""
+    inc_data = get_incident_by_id(incident_id, user_id=current_user["id"])
+    if not inc_data:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+    existing = get_comment_by_id(comment_id)
+    if not existing or existing["incident_id"] != incident_id:
+        raise HTTPException(status_code=404, detail=f"Comment '{comment_id}' not found.")
+    if existing["user_id"] != current_user["id"]:
+        raise HTTPException(status_code=403, detail="You can only edit your own comments.")
+
+    cleaned = payload.content.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Comment content cannot be empty.")
+    updated = update_incident_comment(comment_id, cleaned, datetime.now(timezone.utc).isoformat())
+    return IncidentComment(**updated)
+
+
+@router.delete("/incidents/{incident_id}/comments/{comment_id}")
+async def remove_incident_comment(
+    incident_id: str,
+    comment_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Delete own comment on an incident."""
+    inc_data = get_incident_by_id(incident_id, user_id=current_user["id"])
+    if not inc_data:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+    existing = get_comment_by_id(comment_id)
+    if not existing or existing["incident_id"] != incident_id:
+        raise HTTPException(status_code=404, detail=f"Comment '{comment_id}' not found.")
+    if existing["user_id"] != current_user["id"]:
+        raise HTTPException(status_code=403, detail="You can only delete your own comments.")
+
+    delete_incident_comment(comment_id)
+    return {"status": "success", "deleted_id": comment_id}
+
+
 @router.post("/incidents/{incident_id}/investigate", response_model=WorkflowExecutionResponse)
 async def investigate_incident(incident_id: str, current_user: dict = Depends(get_current_user)):
     """Trigger the multi-agent investigation workflow for a specific incident (user-isolated)."""
@@ -249,10 +395,37 @@ async def download_report(
         )
 
 
+@router.get("/services/health")
+async def get_all_services_health(current_user: dict = Depends(get_current_user)):
+    """Retrieve computed health scores, statuses, and explanations for all observed services."""
+    services = compute_all_services_health(user_id=current_user["id"])
+    return {"services": services, "count": len(services)}
+
+
+@router.get("/services/{service_name}/health")
+async def get_single_service_health(service_name: str, current_user: dict = Depends(get_current_user)):
+    """Retrieve detailed health score breakdown and explanation for an individual service."""
+    services = compute_all_services_health(user_id=current_user["id"])
+    for svc in services:
+        if svc["service_name"] == service_name:
+            return svc
+    raise HTTPException(status_code=404, detail=f"Service '{service_name}' not found.")
+
+
 @router.get("/analytics")
 async def get_analytics(current_user: dict = Depends(get_current_user)):
-    """Returns historical incident analytics, error frequency series, severity trends, and service health."""
-    return get_analytics_summary(user_id=current_user["id"])
+    """Returns historical incident analytics, error frequency series, severity trends, and unified service health."""
+    summary = get_analytics_summary(user_id=current_user["id"])
+    unified_scores = {
+        item["service_name"]: item
+        for item in compute_all_services_health(user_id=current_user["id"])
+    }
+    for svc in summary.get("service_health", []):
+        scored = unified_scores.get(svc["service"])
+        if scored:
+            svc["health_status"] = scored["health_status"]
+            svc["health_score"] = scored["health_score"]
+    return summary
 
 
 @router.get("/observability")

@@ -7,7 +7,8 @@ from app.agents.reporting import generate_markdown_report
 async def test_end_to_end_orchestrator_workflow():
     raw_log = """2026-10-19T15:10:08.504Z [WARN] [payment-gateway] Connection pool saturation high: 20 of 20 connections occupied.
 2026-10-19T15:10:12.781Z [ERROR] [payment-gateway] PoolExhaustedError: Timeout waiting for free connection from pool after 5000ms.
-2026-10-19T15:10:14.050Z [ERROR] [payment-gateway] HTTP 503 ServiceUnavailable - Payment charge processing aborted
+2026-10-19T15:10:14.050Z [ERROR] [payment-gateway] HTTP 503 Se
+rviceUnavailable - Payment charge processing aborted
 2026-10-19T15:10:19.412Z [CRITICAL] [payment-gateway] 15 payment transactions failed in 10s window."""
 
     # Stage 1: Ingestion & Anomaly Detection

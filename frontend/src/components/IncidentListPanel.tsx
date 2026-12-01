@@ -1,24 +1,33 @@
 import React, { useState, useMemo } from 'react';
-import { Flame, ShieldCheck, ArrowRight, Clock, Search } from 'lucide-react';
+import { Flame, ShieldCheck, ArrowRight, Clock, Search, UserCheck } from 'lucide-react';
 import type { Incident, SeverityLevel } from '../types';
 
 interface IncidentListPanelProps {
   incidents: Incident[];
   onSelectIncident: (incident: Incident) => void;
   investigatingId: string | null;
+  currentUserId?: string;
 }
 
 export const IncidentListPanel: React.FC<IncidentListPanelProps> = ({
   incidents,
   onSelectIncident,
   investigatingId,
+  currentUserId,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [severityFilter, setSeverityFilter] = useState<string>('ALL');
+  const [assignmentFilter, setAssignmentFilter] = useState<'ALL' | 'MINE' | 'UNASSIGNED'>('ALL');
 
   const filteredIncidents = useMemo(() => {
     return incidents.filter((inc) => {
       if (severityFilter !== 'ALL' && inc.severity !== severityFilter) {
+        return false;
+      }
+      if (assignmentFilter === 'MINE' && inc.assignment?.assigned_to_user_id !== currentUserId) {
+        return false;
+      }
+      if (assignmentFilter === 'UNASSIGNED' && inc.assignment) {
         return false;
       }
       if (searchQuery.trim()) {
@@ -27,12 +36,13 @@ export const IncidentListPanel: React.FC<IncidentListPanelProps> = ({
           inc.title.toLowerCase().includes(q) ||
           inc.service.toLowerCase().includes(q) ||
           inc.detection_reason.toLowerCase().includes(q) ||
-          inc.id.toLowerCase().includes(q)
+          inc.id.toLowerCase().includes(q) ||
+          (inc.assignment?.assigned_to_name || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [incidents, searchQuery, severityFilter]);
+  }, [incidents, searchQuery, severityFilter, assignmentFilter, currentUserId]);
   const getSeverityBadge = (severity: SeverityLevel) => {
     switch (severity) {
       case 'CRITICAL':
@@ -95,6 +105,16 @@ export const IncidentListPanel: React.FC<IncidentListPanelProps> = ({
             <option value="HIGH">High</option>
             <option value="MEDIUM">Medium</option>
             <option value="LOW">Low</option>
+          </select>
+          <select
+            aria-label="Filter incidents by assignment"
+            value={assignmentFilter}
+            onChange={(e) => setAssignmentFilter(e.target.value as 'ALL' | 'MINE' | 'UNASSIGNED')}
+            className="px-2.5 py-1.5 bg-slate-950/60 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-cyan-500 transition"
+          >
+            <option value="ALL">All Assignees</option>
+            <option value="MINE">Assigned to me</option>
+            <option value="UNASSIGNED">Unassigned</option>
           </select>
         </div>
       )}
@@ -165,10 +185,24 @@ export const IncidentListPanel: React.FC<IncidentListPanelProps> = ({
                     {inc.detection_reason}
                   </p>
 
-                  {/* Timestamp metadata */}
-                  <div className="flex items-center gap-1 text-[10px] text-slate-500 font-mono pt-0.5">
-                    <Clock className="w-3 h-3 text-slate-500" />
-                    <span>First seen: {inc.first_seen.split('T')[1]?.slice(0, 8) || inc.first_seen}</span>
+                  {/* Timestamp & assignment metadata */}
+                  <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-500 font-mono pt-0.5">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-slate-500" />
+                      <span>First seen: {inc.first_seen.split('T')[1]?.slice(0, 8) || inc.first_seen}</span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                        inc.assignment
+                          ? 'bg-sky-950/40 text-sky-300 border-sky-800/60'
+                          : 'bg-slate-900 text-slate-400 border-slate-800'
+                      }`}
+                    >
+                      <UserCheck className="w-3 h-3" />
+                      <span>
+                        {inc.assignment ? `Assigned: ${inc.assignment.assigned_to_name}` : 'Unassigned'}
+                      </span>
+                    </span>
                   </div>
                 </div>
 

@@ -1,37 +1,54 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Navbar } from './components/Navbar';
-import { MetricsCards } from './components/MetricsCards';
-import { LogInputPanel } from './components/LogInputPanel';
-import { IncidentListPanel } from './components/IncidentListPanel';
 import { IncidentDetailModal } from './components/IncidentDetailModal';
 import { ConfirmModal } from './components/ConfirmModal';
-import { LogTable } from './components/LogTable';
-import { ObservabilityPanel } from './components/ObservabilityPanel';
-import { AnalyticsPanel } from './components/AnalyticsPanel';
+import { OverviewPage } from './components/pages/OverviewPage';
+import { LogExplorerPage } from './components/pages/LogExplorerPage';
+import { IncidentsPage } from './components/pages/IncidentsPage';
+import { ReportsPage } from './components/pages/ReportsPage';
+import { ObservabilityPage } from './components/pages/ObservabilityPage';
+import { SettingsPage } from './components/pages/SettingsPage';
+import { SecurityCenterPage } from './components/pages/SecurityCenterPage';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthLayout } from './components/auth/AuthLayout';
 import { LoginPage } from './components/auth/LoginPage';
 import { SignupPage } from './components/auth/SignupPage';
 import { ForgotPasswordPage } from './components/auth/ForgotPasswordPage';
-import { ChevronDown, ChevronUp, Terminal, AlertTriangle, Loader2 } from 'lucide-react';
+import { LandingPage } from './components/landing/LandingPage';
+import { AppShell, type NavTab } from './components/layout/AppShell';
+import { AlertTriangle, Loader2 } from 'lucide-react';
 import type {
   AnalyticsSnapshot,
+  AssignableUser,
   DashboardSummary,
   HealthStatus,
   Incident,
   IncidentReport,
+  LogBatchItem,
   LogEntry,
   LogUploadResponse,
   ObservabilitySnapshot,
+  SecurityAlert,
+  SecurityAlertStatus,
+  SecuritySummary,
+  ServiceHealthScoreItem,
   WorkflowExecutionResponse,
 } from './types';
 import {
   checkHealth,
   fetchDashboard,
   fetchIncidents,
+  fetchBatches,
   fetchLogs,
+  fetchReports,
   fetchAnalytics,
   fetchObservability,
+  fetchAssignableUsers,
+  fetchServicesHealth,
+  fetchSecuritySummary,
+  fetchSecurityAlerts,
+  updateSecurityAlertStatus,
+  assignIncident,
+  unassignIncident,
   loadSampleLog,
   runInvestigation,
   retryIncidentReport,
@@ -41,39 +58,57 @@ import {
 } from './services/api';
 
 function AuthenticatedDashboard() {
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [batches, setBatches] = useState<LogBatchItem[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [reports, setReports] = useState<IncidentReport[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [report, setReport] = useState<IncidentReport | null>(null);
   const [workflowResult, setWorkflowResult] = useState<WorkflowExecutionResponse | null>(null);
   const [observability, setObservability] = useState<ObservabilitySnapshot | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsSnapshot | null>(null);
+  const [servicesHealth, setServicesHealth] = useState<ServiceHealthScoreItem[]>([]);
+  const [assignableUsers, setAssignableUsers] = useState<AssignableUser[]>([]);
+  const [securitySummary, setSecuritySummary] = useState<SecuritySummary | null>(null);
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlert[]>([]);
 
   const [loading, setLoading] = useState(false);
   const [purging, setPurging] = useState(false);
   const [investigatingId, setInvestigatingId] = useState<string | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
-  const [showLogInspector, setShowLogInspector] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Refresh dashboard data without redundant health check
   const refreshDashboardData = useCallback(async () => {
-    const [dashData, incData, logData, obsData, analyticsData] = await Promise.all([
+    const [dashData, incData, batchData, logData, repData, obsData, analyticsData, svcHealthData, usersData, secSumData, secAlertsData] = await Promise.all([
       fetchDashboard(),
       fetchIncidents(),
+      fetchBatches().catch(() => []),
       fetchLogs({ limit: 100 }),
+      fetchReports().catch(() => []),
       fetchObservability().catch(() => null),
       fetchAnalytics().catch(() => null),
+      fetchServicesHealth().catch(() => []),
+      fetchAssignableUsers().catch(() => []),
+      fetchSecuritySummary().catch(() => null),
+      fetchSecurityAlerts().catch(() => []),
     ]);
     setSummary(dashData);
     setIncidents(incData);
+    setBatches(batchData);
     setLogs(logData.logs);
+    setReports(repData);
     setObservability(obsData);
     setAnalytics(analyticsData);
+    setServicesHealth(svcHealthData);
+    setAssignableUsers(usersData);
+    setSecuritySummary(secSumData);
+    setSecurityAlerts(secAlertsData);
 
     setSelectedIncident((prevSelected) => {
       if (!prevSelected) return null;
@@ -226,6 +261,46 @@ function AuthenticatedDashboard() {
     }
   };
 
+  // Assign or unassign an incident
+  const handleAssignIncident = async (incidentId: string, targetUserId: string) => {
+    try {
+      const updatedAssignment = await assignIncident(incidentId, targetUserId);
+      setIncidents((prev) =>
+        prev.map((i) => (i.id === incidentId ? { ...i, assignment: updatedAssignment } : i))
+      );
+      setSelectedIncident((prev) =>
+        prev && prev.id === incidentId ? { ...prev, assignment: updatedAssignment } : prev
+      );
+    } catch (err: any) {
+      setErrorMessage(`Assignment failed: ${err.message}`);
+    }
+  };
+
+  const handleUnassignIncident = async (incidentId: string) => {
+    try {
+      await unassignIncident(incidentId);
+      setIncidents((prev) =>
+        prev.map((i) => (i.id === incidentId ? { ...i, assignment: null } : i))
+      );
+      setSelectedIncident((prev) =>
+        prev && prev.id === incidentId ? { ...prev, assignment: null } : prev
+      );
+    } catch (err: any) {
+      setErrorMessage(`Unassign failed: ${err.message}`);
+    }
+  };
+
+  const handleSecurityStatusChange = async (alertId: string, status: SecurityAlertStatus) => {
+    try {
+      const updated = await updateSecurityAlertStatus(alertId, status);
+      setSecurityAlerts((prev) => prev.map((a) => (a.id === alertId ? updated : a)));
+      const refreshedSummary = await fetchSecuritySummary().catch(() => null);
+      if (refreshedSummary) setSecuritySummary(refreshedSummary);
+    } catch (err: any) {
+      setErrorMessage(`Failed to update security alert: ${err.message}`);
+    }
+  };
+
   // Load a built-in simulated demo scenario
   const handleLoadSample = async (sampleName: string) => {
     setLoading(true);
@@ -280,21 +355,19 @@ function AuthenticatedDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 font-sans selection:bg-cyan-500/30 selection:text-cyan-200 flex flex-col">
-      {/* Top Navigation */}
-      <Navbar
-        health={health}
-        isConnected={isConnected}
-        onRefresh={loadData}
-        onOpenResetModal={() => setShowResetModal(true)}
-        loading={loading}
-        userName={user?.full_name}
-        onLogout={() => void logout()}
-      />
-
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex-1 w-full space-y-6">
-        {/* Offline Banner if backend is disconnected */}
+    <AppShell
+      activeTab={activeTab}
+      onSelectTab={setActiveTab}
+      user={user!}
+      health={health}
+      isConnected={isConnected}
+      loading={loading}
+      onRefresh={loadData}
+      onLogout={() => void logout()}
+      incidentCount={incidents.length}
+      securityAlertCount={securitySummary?.total_alerts ?? securityAlerts.length}
+    >
+      {/* Offline Banner if backend is disconnected */}
         {!isConnected && (
           <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-800 text-xs text-rose-200 flex items-start gap-3 shadow-md">
             <AlertTriangle className="w-5 h-5 text-rose-400 flex-shrink-0 mt-0.5" />
@@ -323,71 +396,72 @@ function AuthenticatedDashboard() {
           </div>
         )}
 
-        {/* Summary Metrics Row: Exactly 4 Compact Metrics */}
-        <MetricsCards summary={summary} />
+        {/* Separated Dedicated Pages */}
+        {activeTab === 'overview' && (
+          <OverviewPage
+            summary={summary}
+            analytics={analytics}
+            servicesHealth={servicesHealth}
+            incidents={incidents}
+            batches={batches}
+            securityAlertCount={securitySummary?.total_alerts ?? securityAlerts.length}
+            loading={loading}
+            onSelectIncident={handleSelectIncident}
+            onNavigate={setActiveTab}
+          />
+        )}
 
-        {/* Historical Incident Analytics, Error Frequency & Service Health */}
-        <AnalyticsPanel analytics={analytics} />
+        {activeTab === 'logs' && (
+          <LogExplorerPage
+            logs={logs}
+            batches={batches}
+            services={summary?.services_detected || []}
+            loading={loading}
+            onUploadSuccess={handleUploadSuccess}
+            onLoadSample={handleLoadSample}
+            onFilterChange={handleFilterChange}
+          />
+        )}
 
-        {/* Main Workspace: Two-Column Layout on Desktop */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Panel: Log Ingestion (Upload + Demo dropdown) */}
-          <section aria-label="Log Input" className="lg:col-span-5">
-            <LogInputPanel
-              onUploadSuccess={handleUploadSuccess}
-              onLoadSample={handleLoadSample}
-              loading={loading}
-            />
-          </section>
+        {activeTab === 'incidents' && (
+          <IncidentsPage
+            incidents={incidents}
+            onSelectIncident={handleSelectIncident}
+            investigatingId={investigatingId}
+            currentUserId={user?.id}
+          />
+        )}
 
-          {/* Right Panel: Detected Incidents */}
-          <section aria-label="Incident Management" className="lg:col-span-7">
-            <IncidentListPanel
-              incidents={incidents}
-              onSelectIncident={handleSelectIncident}
-              investigatingId={investigatingId}
-            />
-          </section>
-        </div>
+        {activeTab === 'security' && (
+          <SecurityCenterPage
+            summary={securitySummary}
+            alerts={securityAlerts}
+            onStatusChange={handleSecurityStatusChange}
+          />
+        )}
 
-        {/* Secondary Collapsible Section: Raw Ingested Log Stream */}
-        <section aria-label="Log Stream Inspector" className="pt-2">
-          <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/50">
-            <button
-              type="button"
-              onClick={() => setShowLogInspector(!showLogInspector)}
-              className="w-full px-5 py-3.5 flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800/40 transition"
-              aria-expanded={showLogInspector}
-            >
-              <div className="flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-cyan-400" />
-                <span>Raw Ingested Log Stream ({logs.length} entries)</span>
-                <span className="text-[10px] font-normal text-slate-500">
-                  — Inspect parsed logs & metadata
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                <span>{showLogInspector ? 'Hide Inspector' : 'Show Inspector'}</span>
-                {showLogInspector ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </div>
-            </button>
+        {activeTab === 'reports' && (
+          <ReportsPage
+            reports={reports}
+            incidents={incidents}
+            onSelectIncident={handleSelectIncident}
+            onRetryReport={handleRetryReport}
+            investigatingId={investigatingId}
+          />
+        )}
 
-            {showLogInspector && (
-              <div className="p-4 border-t border-slate-800 bg-slate-900/80">
-                <LogTable
-                  logs={logs}
-                  loading={loading}
-                  onFilterChange={handleFilterChange}
-                  services={summary?.services_detected || []}
-                />
-              </div>
-            )}
-          </div>
-        </section>
+        {activeTab === 'observability' && (
+          <ObservabilityPage telemetry={observability} health={health} />
+        )}
 
-        {/* System Observability & Telemetry */}
-        <ObservabilityPanel telemetry={observability} />
-      </main>
+        {activeTab === 'settings' && user && (
+          <SettingsPage
+            user={user}
+            health={health}
+            onUserUpdated={setUser}
+            onOpenResetModal={() => setShowResetModal(true)}
+          />
+        )}
 
       {/* Incident Detail Modal / Drawer */}
       <IncidentDetailModal
@@ -399,6 +473,10 @@ function AuthenticatedDashboard() {
         onInvestigate={handleInvestigate}
         onRetryReport={handleRetryReport}
         investigating={investigatingId === selectedIncident?.id}
+        assignableUsers={assignableUsers}
+        currentUserId={user?.id}
+        onAssign={handleAssignIncident}
+        onUnassign={handleUnassignIncident}
       />
 
       {/* Confirmation Modal for Database Purge */}
@@ -411,22 +489,17 @@ function AuthenticatedDashboard() {
         confirmLabel="Purge All Records"
         loading={purging}
       />
-
-      {/* Minimal Clean Footer */}
-      <footer className="border-t border-slate-800/80 bg-slate-950/80 py-4 px-6 text-center text-xs text-slate-500 font-mono">
-        AI DevOps Agent • Multi-Agent Intelligent Log Monitoring & Root Cause Analysis
-      </footer>
-    </div>
+    </AppShell>
   );
 }
 
 function AuthGate() {
   const { user, authLoading } = useAuth();
-  const [authView, setAuthView] = useState<'login' | 'signup' | 'forgot'>('login');
+  const [publicView, setPublicView] = useState<'landing' | 'login' | 'signup' | 'forgot'>('landing');
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#0a0c10] text-zinc-300 flex items-center justify-center gap-2 text-xs font-mono">
+      <div className="min-h-screen bg-[#070a10] text-zinc-300 flex items-center justify-center gap-2 text-xs font-mono">
         <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
         <span>Verifying authenticated session...</span>
       </div>
@@ -434,19 +507,28 @@ function AuthGate() {
   }
 
   if (!user) {
+    if (publicView === 'landing') {
+      return (
+        <LandingPage
+          onLogin={() => setPublicView('login')}
+          onGetStarted={() => setPublicView('signup')}
+        />
+      );
+    }
+
     return (
-      <AuthLayout>
-        {authView === 'login' && (
+      <AuthLayout onBackHome={() => setPublicView('landing')}>
+        {publicView === 'login' && (
           <LoginPage
-            onSwitchToSignup={() => setAuthView('signup')}
-            onSwitchToForgot={() => setAuthView('forgot')}
+            onSwitchToSignup={() => setPublicView('signup')}
+            onSwitchToForgot={() => setPublicView('forgot')}
           />
         )}
-        {authView === 'signup' && (
-          <SignupPage onSwitchToLogin={() => setAuthView('login')} />
+        {publicView === 'signup' && (
+          <SignupPage onSwitchToLogin={() => setPublicView('login')} />
         )}
-        {authView === 'forgot' && (
-          <ForgotPasswordPage onBackToLogin={() => setAuthView('login')} />
+        {publicView === 'forgot' && (
+          <ForgotPasswordPage onBackToLogin={() => setPublicView('login')} />
         )}
       </AuthLayout>
     );

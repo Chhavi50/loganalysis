@@ -12,7 +12,8 @@ services:
       - APP_ENV=production
       - HOST=0.0.0.0
       - PORT=8000
-      - CORS_ORIGINS=http://localhost:80,http://localhost:3000,http://127.0.0.1
+      - DATABASE_PATH=/app/backend/data/devops_agent.db
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:80,http://localhost:3000,http://127.0.0.1}
     volumes:
       - devops_data:/app/backend/data
     healthcheck:

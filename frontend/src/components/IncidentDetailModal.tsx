@@ -17,9 +17,15 @@ import {
   Loader2,
   FileText,
   RotateCcw,
+  UserCheck,
+  MessageSquare,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import type {
+  AssignableUser,
   Incident,
+  IncidentComment,
   IncidentReport,
   WorkflowExecutionResponse,
   AgentTrace,
@@ -27,7 +33,13 @@ import type {
   Hypothesis,
   SeverityLevel,
 } from '../types';
-import { getReportDownloadUrl } from '../services/api';
+import {
+  getReportDownloadUrl,
+  fetchIncidentComments,
+  addIncidentComment,
+  editIncidentComment,
+  deleteIncidentComment,
+} from '../services/api';
 
 interface IncidentDetailModalProps {
   incident: Incident | null;
@@ -38,6 +50,10 @@ interface IncidentDetailModalProps {
   onInvestigate: (incident: Incident) => void;
   onRetryReport?: (incident: Incident) => void;
   investigating: boolean;
+  assignableUsers?: AssignableUser[];
+  currentUserId?: string;
+  onAssign?: (incidentId: string, userId: string) => Promise<void>;
+  onUnassign?: (incidentId: string) => Promise<void>;
 }
 
 export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
@@ -49,10 +65,22 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
   onInvestigate,
   onRetryReport,
   investigating,
+  assignableUsers = [],
+  currentUserId,
+  onAssign,
+  onUnassign,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'evidence' | 'fixes' | 'timeline' | 'report'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'evidence' | 'fixes' | 'timeline' | 'report' | 'comments'>('overview');
   const [evidenceSearch, setEvidenceSearch] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [assigning, setAssigning] = useState(false);
+  const [comments, setComments] = useState<IncidentComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [newComment, setNewComment] = useState('');
+  const [submittingComment, setSubmittingComment] = useState(false);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState('');
 
   // Close on Escape key
   useEffect(() => {
@@ -65,7 +93,87 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen || !incident || activeTab !== 'comments') return;
+    let cancelled = false;
+    setCommentsLoading(true);
+    setCommentError(null);
+    fetchIncidentComments(incident.id)
+      .then((data) => {
+        if (!cancelled) setComments(data);
+      })
+      .catch((err: any) => {
+        if (!cancelled) setCommentError(err.message || 'Failed to load comments');
+      })
+      .finally(() => {
+        if (!cancelled) setCommentsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, incident, activeTab]);
+
   if (!isOpen || !incident) return null;
+
+  const handleAssignChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const targetUserId = e.target.value;
+    if (!targetUserId || !onAssign) return;
+    setAssigning(true);
+    try {
+      await onAssign(incident.id, targetUserId);
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const handleUnassign = async () => {
+    if (!onUnassign) return;
+    setAssigning(true);
+    try {
+      await onUnassign(incident.id);
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const handleAddComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newComment.trim()) return;
+    setSubmittingComment(true);
+    setCommentError(null);
+    try {
+      const created = await addIncidentComment(incident.id, newComment.trim());
+      setComments((prev) => [...prev, created]);
+      setNewComment('');
+    } catch (err: any) {
+      setCommentError(err.message || 'Failed to post comment');
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const handleSaveEdit = async (commentId: string) => {
+    if (!editingContent.trim()) return;
+    setCommentError(null);
+    try {
+      const updated = await editIncidentComment(incident.id, commentId, editingContent.trim());
+      setComments((prev) => prev.map((c) => (c.id === commentId ? updated : c)));
+      setEditingCommentId(null);
+      setEditingContent('');
+    } catch (err: any) {
+      setCommentError(err.message || 'Failed to update comment');
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    setCommentError(null);
+    try {
+      await deleteIncidentComment(incident.id, commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+    } catch (err: any) {
+      setCommentError(err.message || 'Failed to delete comment');
+    }
+  };
 
   const hypotheses: Hypothesis[] = report?.hypotheses || workflowResult?.hypotheses || [];
   const codeContext = report?.code_context || workflowResult?.code_context;
@@ -274,6 +382,54 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
               );
             })}
           </div>
+
+          {/* Assigned To Collaboration Bar */}
+          <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-3.5 h-3.5 text-sky-400" />
+              <span className="text-slate-400">Assigned To:</span>
+              {incident.assignment ? (
+                <span className="font-medium text-slate-200">
+                  {incident.assignment.assigned_to_name}{' '}
+                  <span className="text-slate-400 font-mono text-[11px]">
+                    ({incident.assignment.assigned_to_email})
+                  </span>
+                </span>
+              ) : (
+                <span className="text-slate-500 font-mono">Unassigned</span>
+              )}
+            </div>
+            {(onAssign || onUnassign) && (
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Assign incident to user"
+                  value={incident.assignment?.assigned_to_user_id || ''}
+                  onChange={handleAssignChange}
+                  disabled={assigning}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 disabled:opacity-50"
+                >
+                  <option value="">
+                    {incident.assignment ? 'Reassign to...' : 'Assign to engineer...'}
+                  </option>
+                  {assignableUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.full_name} ({u.email})
+                    </option>
+                  ))}
+                </select>
+                {incident.assignment && onUnassign && (
+                  <button
+                    type="button"
+                    onClick={handleUnassign}
+                    disabled={assigning}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] border border-slate-700 transition disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Report Status Banner (Generated or Failed) */}
@@ -351,6 +507,7 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
             { id: 'fixes', label: `3. Analysis & Fixes (${proposedFixes.length})`, icon: Wrench },
             { id: 'timeline', label: '4. Timeline', icon: Clock },
             { id: 'report', label: '5. Report', icon: FileText },
+            { id: 'comments', label: `6. Comments${comments.length ? ` (${comments.length})` : ''}`, icon: MessageSquare },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -934,6 +1091,136 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB 6: COMMENTS */}
+          {activeTab === 'comments' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Incident Investigation Comments
+                </span>
+                <span className="text-[10px] font-mono text-slate-500">
+                  Chronological order
+                </span>
+              </div>
+
+              {commentError && (
+                <div className="p-3 rounded-lg bg-rose-950/60 border border-rose-800 text-xs text-rose-200">
+                  {commentError}
+                </div>
+              )}
+
+              {commentsLoading ? (
+                <div className="p-6 text-center text-xs text-slate-400 font-mono">
+                  Loading comments...
+                </div>
+              ) : comments.length === 0 ? (
+                <div className="p-6 border border-dashed border-slate-800 rounded-xl text-center text-xs text-slate-500">
+                  No comments yet. Add notes, findings, or handoff updates below.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {comments.map((cmt) => {
+                    const isAuthor = currentUserId && cmt.user_id === currentUserId;
+                    const isEditing = editingCommentId === cmt.id;
+                    return (
+                      <div
+                        key={cmt.id}
+                        className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-semibold text-white">{cmt.author_name}</span>
+                            <span className="text-[10px] font-mono text-slate-500">
+                              {new Date(cmt.created_at).toLocaleString()}
+                            </span>
+                          </div>
+                          {isAuthor && !isEditing && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCommentId(cmt.id);
+                                  setEditingContent(cmt.content);
+                                }}
+                                aria-label="Edit comment"
+                                className="p-1 rounded text-slate-400 hover:text-cyan-300 hover:bg-slate-800"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteComment(cmt.id)}
+                                aria-label="Delete comment"
+                                className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <textarea
+                              value={editingContent}
+                              onChange={(e) => setEditingContent(e.target.value)}
+                              rows={2}
+                              className="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveEdit(cmt.id)}
+                                className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-medium"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingCommentId(null)}
+                                className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">
+                            {cmt.content}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Add Comment Form */}
+              <form onSubmit={handleAddComment} className="space-y-2 pt-2 border-t border-slate-800">
+                <label htmlFor="new-incident-comment" className="block text-xs font-medium text-slate-300">
+                  Add a comment
+                </label>
+                <textarea
+                  id="new-incident-comment"
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                  rows={3}
+                  placeholder="Document investigation findings, mitigation status, or handoff notes..."
+                  className="w-full p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={submittingComment || !newComment.trim()}
+                    className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition disabled:opacity-50"
+                  >
+                    {submittingComment ? 'Posting...' : 'Post Comment'}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </div>

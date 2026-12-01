@@ -79,7 +79,7 @@ def issue_session_cookie(response: Response, user_id: str, remember_me: bool = F
         value=raw_token,
         httponly=True,
         samesite="lax",
-        secure=(settings.app_env == "production"),
+        secure=settings.cookie_secure,
         max_age=ttl,
         path="/",
     )
@@ -87,7 +87,13 @@ def issue_session_cookie(response: Response, user_id: str, remember_me: bool = F
 
 
 def clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(key=settings.session_cookie_name, path="/")
+    response.delete_cookie(
+        key=settings.session_cookie_name,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
 
 
 def get_optional_user(request: Request) -> Optional[Dict[str, Any]]:

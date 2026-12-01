@@ -7,7 +7,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38B2AC.svg)](https://tailwindcss.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-An enterprise-grade, multi-agent Site Reliability Engineering (SRE) and DevOps platform that ingests application logs, detects sliding-window anomalies, clusters incidents by service and time window, investigates root causes with grounded code context, separates verified log evidence from AI/heuristic assumptions, and exposes OpenTelemetry tracing and Prometheus metrics.
+An enterprise-grade, multi-agent Site Reliability Engineering (SRE) and Security Operations Center (SOC) platform that ingests application logs, detects sliding-window anomalies, scans for cybersecurity threats, computes 0–100 service health scores, investigates root causes with grounded code context, supports team incident assignment and comments, and exposes OpenTelemetry tracing and Prometheus metrics.
 
 ---
 
@@ -15,41 +15,33 @@ An enterprise-grade, multi-agent Site Reliability Engineering (SRE) and DevOps p
 
 ```
 +-------------------------------------------------------------------+
-|                     Frontend Web Dashboard                        |
+|             Public Landing Page & Enterprise Dashboard            |
 |   React 19 + TypeScript + Tailwind CSS (Nginx in Docker)          |
-|   - Analytics & Service Health  - Searchable Incident History     |
-|   - Agent Timeline & Confidence - Platform Observability Panel    |
+|   - Public Landing Page (Home, Features, Security, How It Works)  |
+|   - Collapsible 7-Tab Sidebar:                                    |
+|     Overview | Log Explorer | Incidents | Security Center         |
+|     Reports  | Observability | Settings                           |
 +---------------------------------+---------------------------------+
-                                  | REST / JSON (/api/*)
+                                  | REST / JSON (/api/* + HttpOnly Cookie)
                                   v
 +-------------------------------------------------------------------+
 |                   FastAPI Gateway & Security Layer                |
-|   - Sliding-Window Rate Limiter  - Streaming Upload Validation    |
+|   - Argon2id Auth & Sessions     - Sliding-Window Rate Limiter    |
 |   - OpenTelemetry Root Spans     - Prometheus /metrics            |
-|   - SQLite Persistence (WAL Mode + Foreign Keys + Indexes)        |
+|   - SQLite Persistence (WAL Mode + Foreign Keys + User Isolation) |
 +---------------------------------+---------------------------------+
                                   |
-                                  v
-+-------------------------------------------------------------------+
-|                    Central Multi-Agent Orchestrator               |
-+---------------------------------+---------------------------------+
-                                  |
-   +------------------------------+------------------------------+
-   | STAGE 1: Ingestion & Detection                              |
-   |  [1. Log Ingestion Agent] -> [2. Anomaly Detection Agent]   |
-   |   - Multi-format timestamps   - Sliding-window spike check  |
-   |   - Multiline tracebacks      - Service + time clustering   |
-   +------------------------------+------------------------------+
-                                  | AgentHandoffSummary
-                                  v
-   +------------------------------+------------------------------+
-   | STAGE 2: Investigation & Remediation                        |
-   |  [3. Code Context] -> [4. RCA] -> [5. Solution] -> [6. Report]
-   |   - Local snippet     - Ranked     - Safe diff    - MD/JSON |
-   |     search (no          hypotheses   validation     export  |
-   |     fabrication)      - Verified     & human                |
-   |                         vs Assumed   approval               |
-   +-------------------------------------------------------------+
+         +------------------------+------------------------+
+         |                                                 |
+         v                                                 v
++-------------------------------------+   +-------------------------+
+|    Central Multi-Agent Orchestrator |   |    Security Center      |
+|  Stage 1: Ingestion -> Anomaly Det. |   |  - Brute Force          |
+|  Stage 2: Code Context -> RCA ->    |   |  - SQL Injection        |
+|           Solution -> Reporting     |   |  - XSS / 401-403        |
++-------------------------------------+   |  - Suspicious IP        |
+                                          |  - Privilege Escalation |
+                                          +-------------------------+
 ```
 
 ### Specialized Agents
@@ -71,10 +63,11 @@ An enterprise-grade, multi-agent Site Reliability Engineering (SRE) and DevOps p
 - **Dashboard Telemetry (`GET /api/observability`)**: Live API latency (avg/P95), agent execution stats, retry/failure counters, and recent trace spans rendered in the UI.
 
 ### Security & Reliability
-- **Rate Limiting**: Per-client sliding-window rate limiter (`RATE_LIMIT_RPM`, returns `429` with `Retry-After`).
-- **Upload Security**: Streaming 64KB chunked size validation (`413` before buffering large payloads), filename sanitization, and binary null-byte rejection (`400`).
-- **Admin Guard**: Optional `ADMIN_API_KEY` (`X-API-Key` header) protecting `POST /api/reset`.
-- **SQLite Reliability**: WAL journal mode, `PRAGMA foreign_keys = ON`, `busy_timeout = 5000`, indexed columns, batch `executemany()` inserts, and atomic status updates.
+- **Cybersecurity Threat Detection (`backend/app/services/security_detector.py`)**: Scans uploaded logs for Brute Force, SQL Injection, XSS, Unauthorized Access (401/403), Suspicious IP Activity, and Privilege Escalation indicators—isolated per user, deduplicated, credential-sanitized, and never auto-blocking or auto-executing.
+- **Service Health Score (`backend/app/services/health_score.py`)**: Computes 0–100 health scores (`HEALTHY` 85–100, `DEGRADED` 60–84, `CRITICAL` 0–59) from deduplicated 24h incident penalties.
+- **Collaboration**: Incident assignment/reassignment/unassignment and chronological author-scoped comments.
+- **Authentication**: Argon2id password hashing, `HttpOnly` cookie sessions, and per-user data isolation.
+- **Rate Limiting & Upload Security**: Sliding-window rate limiter (`RATE_LIMIT_RPM`), streaming 64KB chunked upload validation (`413`), filename sanitization, and binary null-byte rejection (`400`).
 
 ---
 

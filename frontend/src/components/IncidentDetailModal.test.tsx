@@ -135,4 +135,71 @@ describe('IncidentDetailModal', () => {
     expect(screen.getByText('Agent-by-Agent Execution Timeline')).toBeTruthy();
     expect(screen.getByText(/01\. Root Cause Analysis Agent/)).toBeTruthy();
   });
+
+  it('supports assignment selection and comments tab submission', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/comments') && (!init || init.method === undefined || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'cmt_1',
+              incident_id: 'inc_modal_1',
+              user_id: 'usr_1',
+              author_name: 'Alice SRE',
+              author_email: 'alice@example.com',
+              content: 'Initial triage note',
+              created_at: '2026-10-19T15:12:00Z',
+              updated_at: '2026-10-19T15:12:00Z',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/comments') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            id: 'cmt_2',
+            incident_id: 'inc_modal_1',
+            user_id: 'usr_1',
+            author_name: 'Alice SRE',
+            author_email: 'alice@example.com',
+            content: 'Follow-up action taken',
+            created_at: '2026-10-19T15:15:00Z',
+            updated_at: '2026-10-19T15:15:00Z',
+          }),
+          { status: 201 }
+        );
+      }
+      return new Response('{}', { status: 200 });
+    });
+
+    const onAssign = vi.fn().mockResolvedValue(undefined);
+    render(
+      <IncidentDetailModal
+        incident={mockIncident}
+        report={mockReport}
+        workflowResult={null}
+        isOpen={true}
+        onClose={vi.fn()}
+        onInvestigate={vi.fn()}
+        investigating={false}
+        assignableUsers={[{ id: 'usr_1', full_name: 'Alice SRE', email: 'alice@example.com' }]}
+        currentUserId="usr_1"
+        onAssign={onAssign}
+      />
+    );
+
+    expect(screen.getByText('Unassigned')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Assign incident to user'), { target: { value: 'usr_1' } });
+    expect(onAssign).toHaveBeenCalledWith('inc_modal_1', 'usr_1');
+
+    // Switch to Comments tab
+    fireEvent.click(screen.getByText(/6\. Comments/));
+    expect(await screen.findByText('Initial triage note')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Add a comment'), { target: { value: 'Follow-up action taken' } });
+    fireEvent.click(screen.getByRole('button', { name: /Post Comment/i }));
+    expect(await screen.findByText('Follow-up action taken')).toBeTruthy();
+  });
 });

@@ -2,11 +2,19 @@ import type {
   DashboardSummary,
   HealthStatus,
   Incident,
+  IncidentAssignment,
+  IncidentComment,
   IncidentReport,
+  LogBatchItem,
   LogEntry,
   LogUploadResponse,
   ObservabilitySnapshot,
   AnalyticsSnapshot,
+  AssignableUser,
+  SecurityAlert,
+  SecurityAlertStatus,
+  SecuritySummary,
+  ServiceHealthScoreItem,
   UserProfile,
   WorkflowExecutionResponse
 } from '../types';
@@ -168,12 +176,21 @@ export async function fetchDashboard(): Promise<DashboardSummary> {
   return res.json();
 }
 
+export async function fetchBatches(): Promise<LogBatchItem[]> {
+  const res = await apiFetch(`${API_BASE}/batches`);
+  if (!res.ok) throw new Error('Failed to fetch upload history');
+  const data = await res.json();
+  return data.batches || [];
+}
+
 export async function fetchLogs(params?: {
   limit?: number;
   offset?: number;
   severity?: string;
   service?: string;
   search?: string;
+  start_date?: string;
+  end_date?: string;
 }): Promise<{ logs: LogEntry[]; count: number }> {
   const query = new URLSearchParams();
   if (params?.limit) query.set('limit', params.limit.toString());
@@ -181,6 +198,8 @@ export async function fetchLogs(params?: {
   if (params?.severity) query.set('severity', params.severity);
   if (params?.service) query.set('service', params.service);
   if (params?.search) query.set('search', params.search);
+  if (params?.start_date) query.set('start_date', params.start_date);
+  if (params?.end_date) query.set('end_date', params.end_date);
 
   const res = await apiFetch(`${API_BASE}/logs?${query.toString()}`);
   if (!res.ok) throw new Error('Failed to fetch logs');
@@ -281,4 +300,145 @@ export async function resetSystemData(): Promise<{ status: string; message: stri
   });
   if (!res.ok) throw new Error('Reset failed');
   return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Collaboration (Assignment & Comments) & Service Health Score APIs
+// ---------------------------------------------------------------------------
+
+export async function fetchAssignableUsers(): Promise<AssignableUser[]> {
+  const res = await apiFetch(`${API_BASE}/users`);
+  if (!res.ok) throw new Error('Failed to load users');
+  const data = await res.json();
+  return data.users || [];
+}
+
+export async function assignIncident(
+  incidentId: string,
+  assignedToUserId: string
+): Promise<IncidentAssignment> {
+  const res = await apiFetch(`${API_BASE}/incidents/${incidentId}/assign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assigned_to_user_id: assignedToUserId }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Assignment failed' }));
+    throw new Error(err.detail || 'Assignment failed');
+  }
+  return res.json();
+}
+
+export async function unassignIncident(incidentId: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/incidents/${incidentId}/assign`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw new Error('Failed to remove assignment');
+}
+
+export async function fetchIncidentComments(incidentId: string): Promise<IncidentComment[]> {
+  const res = await apiFetch(`${API_BASE}/incidents/${incidentId}/comments`);
+  if (!res.ok) throw new Error('Failed to load comments');
+  return res.json();
+}
+
+export async function addIncidentComment(
+  incidentId: string,
+  content: string
+): Promise<IncidentComment> {
+  const res = await apiFetch(`${API_BASE}/incidents/${incidentId}/comments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to post comment' }));
+    throw new Error(err.detail || 'Failed to post comment');
+  }
+  return res.json();
+}
+
+export async function editIncidentComment(
+  incidentId: string,
+  commentId: string,
+  content: string
+): Promise<IncidentComment> {
+  const res = await apiFetch(`${API_BASE}/incidents/${incidentId}/comments/${commentId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to update comment' }));
+    throw new Error(err.detail || 'Failed to update comment');
+  }
+  return res.json();
+}
+
+export async function deleteIncidentComment(incidentId: string, commentId: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/incidents/${incidentId}/comments/${commentId}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to delete comment' }));
+    throw new Error(err.detail || 'Failed to delete comment');
+  }
+}
+
+export async function fetchServicesHealth(): Promise<ServiceHealthScoreItem[]> {
+  const res = await apiFetch(`${API_BASE}/services/health`);
+  if (!res.ok) throw new Error('Failed to load service health');
+  const data = await res.json();
+  return data.services || [];
+}
+
+export async function fetchServiceHealthDetail(serviceName: string): Promise<ServiceHealthScoreItem> {
+  const res = await apiFetch(`${API_BASE}/services/${encodeURIComponent(serviceName)}/health`);
+  if (!res.ok) throw new Error(`Failed to load health for ${serviceName}`);
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Security Center APIs
+// ---------------------------------------------------------------------------
+
+export async function fetchSecuritySummary(): Promise<SecuritySummary> {
+  const res = await apiFetch(`${API_BASE}/security/summary`);
+  if (!res.ok) throw new Error('Failed to load security summary');
+  return res.json();
+}
+
+export async function fetchSecurityAlerts(params?: {
+  severity?: string;
+  category?: string;
+  status?: string;
+  search?: string;
+}): Promise<SecurityAlert[]> {
+  const query = new URLSearchParams();
+  if (params?.severity && params.severity !== 'ALL') query.set('severity', params.severity);
+  if (params?.category && params.category !== 'ALL') query.set('category', params.category);
+  if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+  if (params?.search) query.set('search', params.search);
+
+  const res = await apiFetch(`${API_BASE}/security/alerts?${query.toString()}`);
+  if (!res.ok) throw new Error('Failed to load security alerts');
+  const data = await res.json();
+  return data.alerts || [];
+}
+
+export async function updateSecurityAlertStatus(
+  alertId: string,
+  status: SecurityAlertStatus
+): Promise<SecurityAlert> {
+  const res = await apiFetch(`${API_BASE}/security/alerts/${alertId}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) throw new Error('Failed to update alert status');
+  return res.json();
+}
+
+export function getSecurityReportDownloadUrl(format: 'markdown' | 'json'): string {
+  return `${API_BASE}/security/report/download?format=${format}`;
 }

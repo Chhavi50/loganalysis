@@ -28,6 +28,10 @@ class SlidingWindowRateLimiter:
         cutoff = now - self.window_seconds
 
         with self._lock:
+            if len(self._hits) > 2000:
+                stale_keys = [k for k, dq in self._hits.items() if not dq or dq[-1] <= cutoff]
+                for k in stale_keys:
+                    del self._hits[k]
             q = self._hits.setdefault(client_key, deque())
             while q and q[0] <= cutoff:
                 q.popleft()
@@ -86,9 +90,14 @@ async def read_upload_with_limit(file: UploadFile, max_bytes: int) -> bytes:
 
 
 def verify_admin_access(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
-    """Require X-API-Key on destructive endpoints when ADMIN_API_KEY is configured."""
+    """Require X-API-Key on administrative endpoints (fail-closed in production)."""
     expected = settings.admin_api_key
     if not expected:
+        if settings.app_env == "production":
+            raise HTTPException(
+                status_code=503,
+                detail="Administrative endpoint disabled: ADMIN_API_KEY is not configured.",
+            )
         return
     if not x_api_key or not secrets.compare_digest(x_api_key, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key for administrative action.")

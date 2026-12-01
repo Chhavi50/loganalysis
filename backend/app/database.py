@@ -1,12 +1,15 @@
 """SQLite persistence layer for AI DevOps Agent."""
 import sqlite3
 import json
+from pathlib import Path
 from typing import List, Optional, Dict, Any
 from app.config import settings
 
 
 def get_db_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(settings.database_path, timeout=15.0)
+    db_file = Path(settings.database_path)
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_file), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")
@@ -117,6 +120,50 @@ def init_db():
                 FOREIGN KEY (incident_id) REFERENCES incidents(id) ON DELETE CASCADE
             );
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS incident_assignments (
+                incident_id TEXT PRIMARY KEY,
+                assigned_to_user_id TEXT NOT NULL,
+                assigned_by_user_id TEXT,
+                assigned_at TEXT NOT NULL,
+                FOREIGN KEY (incident_id) REFERENCES incidents(id) ON DELETE CASCADE,
+                FOREIGN KEY (assigned_to_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY (assigned_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+            );
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS incident_comments (
+                id TEXT PRIMARY KEY,
+                incident_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (incident_id) REFERENCES incidents(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS security_alerts (
+                id TEXT PRIMARY KEY,
+                user_id TEXT,
+                batch_id TEXT,
+                fingerprint TEXT NOT NULL,
+                category TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                source_ip TEXT,
+                service TEXT NOT NULL,
+                sanitized_evidence TEXT NOT NULL,
+                detection_rule TEXT NOT NULL,
+                explanation TEXT NOT NULL,
+                recommended_steps_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'New',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, fingerprint)
+            );
+        """)
 
         # Non-destructive migrations for pre-existing databases
         _ensure_column(conn, "log_batches", "user_id", "TEXT")
@@ -136,6 +183,12 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_user ON incidents(user_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_created_at ON incidents(created_at DESC);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_reports_user ON incident_reports(user_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_assignments_assignee ON incident_assignments(assigned_to_user_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_incident ON incident_comments(incident_id, created_at ASC);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sec_alerts_user_status ON security_alerts(user_id, status);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sec_alerts_user_cat ON security_alerts(user_id, category);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sec_alerts_user_sev ON security_alerts(user_id, severity);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sec_alerts_created ON security_alerts(created_at DESC);")
     conn.close()
 
 
@@ -168,16 +221,30 @@ def create_user(user_id: str, full_name: str, email: str, password_hash: str, no
 
 def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
     conn = get_db_connection()
-    row = conn.execute("SELECT * FROM users WHERE email = ?", (email.lower(),)).fetchone()
-    conn.close()
-    return dict(row) if row else None
+    try:
+        row = conn.execute("SELECT * FROM users WHERE email = ?", (email.lower(),)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
 
 
 def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     conn = get_db_connection()
-    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_registered_users() -> List[Dict[str, Any]]:
+    """Return sanitized list of registered users for incident assignment."""
+    conn = get_db_connection()
+    rows = conn.execute(
+        "SELECT id, full_name, email FROM users ORDER BY full_name ASC"
+    ).fetchall()
     conn.close()
-    return dict(row) if row else None
+    return [dict(r) for r in rows]
 
 
 def update_user_profile(user_id: str, full_name: str, now_iso: str) -> Optional[Dict[str, Any]]:
@@ -342,12 +409,30 @@ def save_parsed_logs(
     conn.close()
 
 
+def get_user_batches(user_id: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+    """Return upload batch history ordered by most recent."""
+    conn = get_db_connection()
+    if user_id is not None:
+        rows = conn.execute(
+            "SELECT * FROM log_batches WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM log_batches ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
 def get_all_logs(
     limit: int = 500,
     offset: int = 0,
     severity: Optional[str] = None,
     service: Optional[str] = None,
     search: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     user_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     conn = get_db_connection()
@@ -363,6 +448,12 @@ def get_all_logs(
     if service and service.lower() != "all":
         query += " AND service = ?"
         params.append(service)
+    if start_date:
+        query += " AND timestamp >= ?"
+        params.append(start_date)
+    if end_date:
+        query += " AND timestamp <= ?"
+        params.append(end_date)
     if search:
         query += " AND (message LIKE ? OR raw_log LIKE ?)"
         params.extend([f"%{search}%", f"%{search}%"])
@@ -455,12 +546,24 @@ def get_all_incidents(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     conn = get_db_connection()
     if user_id is not None:
         rows = conn.execute(
-            "SELECT incident_json FROM incidents WHERE user_id = ? ORDER BY created_at DESC",
-            (user_id,),
+            """
+            SELECT i.incident_json
+            FROM incidents i
+            LEFT JOIN incident_assignments a ON a.incident_id = i.id
+            WHERE i.user_id = ? OR a.assigned_to_user_id = ?
+            ORDER BY i.created_at DESC
+            """,
+            (user_id, user_id),
         ).fetchall()
     else:
         rows = conn.execute("SELECT incident_json FROM incidents ORDER BY created_at DESC").fetchall()
-    results = [json.loads(r["incident_json"]) for r in rows]
+
+    results = []
+    for r in rows:
+        inc = json.loads(r["incident_json"])
+        assignment = _fetch_assignment_row(conn, inc["id"])
+        inc["assignment"] = assignment
+        results.append(inc)
     conn.close()
     return results
 
@@ -469,17 +572,158 @@ def get_incident_by_id(incident_id: str, user_id: Optional[str] = None) -> Optio
     conn = get_db_connection()
     if user_id is not None:
         row = conn.execute(
-            "SELECT incident_json FROM incidents WHERE id = ? AND user_id = ?",
-            (incident_id, user_id),
+            """
+            SELECT i.incident_json
+            FROM incidents i
+            LEFT JOIN incident_assignments a ON a.incident_id = i.id
+            WHERE i.id = ? AND (i.user_id = ? OR a.assigned_to_user_id = ?)
+            """,
+            (incident_id, user_id, user_id),
         ).fetchone()
     else:
         row = conn.execute(
             "SELECT incident_json FROM incidents WHERE id = ?", (incident_id,)
         ).fetchone()
+    if not row:
+        conn.close()
+        return None
+    inc = json.loads(row["incident_json"])
+    inc["assignment"] = _fetch_assignment_row(conn, incident_id)
     conn.close()
-    if row:
-        return json.loads(row["incident_json"])
-    return None
+    return inc
+
+
+def _fetch_assignment_row(conn: sqlite3.Connection, incident_id: str) -> Optional[Dict[str, Any]]:
+    row = conn.execute(
+        """
+        SELECT a.incident_id, a.assigned_to_user_id, a.assigned_by_user_id, a.assigned_at,
+               u.full_name as assigned_to_name, u.email as assigned_to_email
+        FROM incident_assignments a
+        JOIN users u ON u.id = a.assigned_to_user_id
+        WHERE a.incident_id = ?
+        """,
+        (incident_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def assign_incident(
+    incident_id: str, assigned_to_user_id: str, assigned_by_user_id: str, assigned_at: str
+) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO incident_assignments
+                (incident_id, assigned_to_user_id, assigned_by_user_id, assigned_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (incident_id, assigned_to_user_id, assigned_by_user_id, assigned_at),
+            )
+        return _fetch_assignment_row(conn, incident_id)
+    finally:
+        conn.close()
+
+
+def unassign_incident(incident_id: str) -> bool:
+    conn = get_db_connection()
+    try:
+        with conn:
+            cur = conn.execute(
+                "DELETE FROM incident_assignments WHERE incident_id = ?", (incident_id,)
+            )
+            return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def get_incident_assignment(incident_id: str) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    res = _fetch_assignment_row(conn, incident_id)
+    conn.close()
+    return res
+
+
+def create_incident_comment(
+    comment_id: str, incident_id: str, user_id: str, content: str, now_iso: str
+) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO incident_comments (id, incident_id, user_id, content, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (comment_id, incident_id, user_id, content, now_iso, now_iso),
+            )
+        row = conn.execute(
+            """
+            SELECT c.*, u.full_name as author_name, u.email as author_email
+            FROM incident_comments c
+            JOIN users u ON u.id = c.user_id
+            WHERE c.id = ?
+            """,
+            (comment_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_incident_comments(incident_id: str) -> List[Dict[str, Any]]:
+    conn = get_db_connection()
+    rows = conn.execute(
+        """
+        SELECT c.*, u.full_name as author_name, u.email as author_email
+        FROM incident_comments c
+        JOIN users u ON u.id = c.user_id
+        WHERE c.incident_id = ?
+        ORDER BY c.created_at ASC
+        """,
+        (incident_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_comment_by_id(comment_id: str) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    row = conn.execute(
+        """
+        SELECT c.*, u.full_name as author_name, u.email as author_email
+        FROM incident_comments c
+        JOIN users u ON u.id = c.user_id
+        WHERE c.id = ?
+        """,
+        (comment_id,),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def update_incident_comment(comment_id: str, content: str, updated_at: str) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE incident_comments SET content = ?, updated_at = ? WHERE id = ?",
+                (content, updated_at, comment_id),
+            )
+    finally:
+        conn.close()
+    return get_comment_by_id(comment_id)
+
+
+def delete_incident_comment(comment_id: str) -> bool:
+    conn = get_db_connection()
+    try:
+        with conn:
+            cur = conn.execute("DELETE FROM incident_comments WHERE id = ?", (comment_id,))
+            return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def update_incident_status(incident_id: str, status: str):
@@ -723,11 +967,13 @@ def clear_all_data(user_id: Optional[str] = None):
     conn = get_db_connection()
     with conn:
         if user_id is not None:
+            conn.execute("DELETE FROM security_alerts WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM incident_reports WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM incidents WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM parsed_logs WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM log_batches WHERE user_id = ?", (user_id,))
         else:
+            conn.execute("DELETE FROM security_alerts")
             conn.execute("DELETE FROM incident_reports")
             conn.execute("DELETE FROM incidents")
             conn.execute("DELETE FROM parsed_logs")
@@ -736,3 +982,117 @@ def clear_all_data(user_id: Optional[str] = None):
             conn.execute("DELETE FROM sessions")
             conn.execute("DELETE FROM users")
     conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Security Center Alert Persistence (User-Isolated & Deduplicated)
+# ---------------------------------------------------------------------------
+
+def save_security_alerts(alerts: List[Dict[str, Any]]) -> int:
+    """Persist deduplicated security alerts (ignores duplicate user_id+fingerprint)."""
+    if not alerts:
+        return 0
+    conn = get_db_connection()
+    inserted = 0
+    try:
+        with conn:
+            for a in alerts:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO security_alerts (
+                        id, user_id, batch_id, fingerprint, category, severity, timestamp,
+                        source_ip, service, sanitized_evidence, detection_rule, explanation,
+                        recommended_steps_json, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        a["id"],
+                        a.get("user_id"),
+                        a.get("batch_id"),
+                        a["fingerprint"],
+                        a["category"],
+                        a["severity"],
+                        a["timestamp"],
+                        a.get("source_ip"),
+                        a["service"],
+                        a["sanitized_evidence"],
+                        a["detection_rule"],
+                        a["explanation"],
+                        json.dumps(a.get("recommended_steps", [])),
+                        a.get("status", "New"),
+                        a["created_at"],
+                        a["updated_at"],
+                    ),
+                )
+                inserted += cur.rowcount
+    finally:
+        conn.close()
+    return inserted
+
+
+def get_security_alerts(
+    user_id: str,
+    severity: Optional[str] = None,
+    category: Optional[str] = None,
+    status: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    search: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    conn = get_db_connection()
+    query = "SELECT * FROM security_alerts WHERE user_id = ?"
+    params: List[Any] = [user_id]
+
+    if severity and severity.upper() != "ALL":
+        query += " AND severity = ?"
+        params.append(severity.upper())
+    if category and category.lower() != "all":
+        query += " AND category = ?"
+        params.append(category)
+    if status and status.lower() != "all":
+        query += " AND status = ?"
+        params.append(status)
+    if start_date:
+        query += " AND timestamp >= ?"
+        params.append(start_date)
+    if end_date:
+        query += " AND timestamp <= ?"
+        params.append(end_date)
+    if search:
+        query += " AND (sanitized_evidence LIKE ? OR explanation LIKE ? OR source_ip LIKE ? OR service LIKE ?)"
+        like = f"%{search}%"
+        params.extend([like, like, like, like])
+
+    query += " ORDER BY created_at DESC"
+    rows = conn.execute(query, params).fetchall()
+    conn.close()
+    return [
+        {
+            **dict(r),
+            "recommended_steps": json.loads(r["recommended_steps_json"] or "[]"),
+        }
+        for r in rows
+    ]
+
+
+def update_security_alert_status(alert_id: str, user_id: str, status: str, updated_at: str) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE security_alerts SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (status, updated_at, alert_id, user_id),
+            )
+            if cur.rowcount == 0:
+                return None
+        row = conn.execute(
+            "SELECT * FROM security_alerts WHERE id = ? AND user_id = ?", (alert_id, user_id)
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            **dict(row),
+            "recommended_steps": json.loads(row["recommended_steps_json"] or "[]"),
+        }
+    finally:
+        conn.close()

@@ -3,6 +3,7 @@ import { Shield, Terminal, Activity, Cpu, Wrench, FileText, CheckCircle2 } from 
 
 interface AuthLayoutProps {
   children: React.ReactNode;
+  onBackHome?: () => void;
 }
 
 const pipelineSteps = [
@@ -14,7 +15,7 @@ const pipelineSteps = [
   { name: '06. Incident Reporting', detail: 'Executive summaries & MD/JSON exports', icon: FileText },
 ];
 
-export const AuthLayout: React.FC<AuthLayoutProps> = ({ children }) => {
+export const AuthLayout: React.FC<AuthLayoutProps> = ({ children, onBackHome }) => {
   return (
     <div className="min-h-screen bg-[#0a0c10] text-zinc-100 grid grid-cols-1 lg:grid-cols-12">
       {/* Left Brand & Architecture Panel */}
@@ -75,6 +76,15 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({ children }) => {
       {/* Right Auth Form Container */}
       <div className="lg:col-span-6 flex flex-col justify-center items-center p-6 sm:p-10">
         <div className="w-full max-w-md space-y-6">
+          {onBackHome && (
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="text-xs text-zinc-400 hover:text-zinc-200 font-mono transition"
+            >
+              ← Back to Home
+            </button>
+          )}
           <div className="flex lg:hidden items-center gap-2.5 pb-2">
             <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center">
               <Shield className="w-4 h-4 text-sky-400" />
