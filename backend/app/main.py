@@ -2,9 +2,11 @@
 import logging
 import time
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI, Request, Response
+from pathlib import Path
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import init_db
 from app.api.routes import router
@@ -161,14 +163,36 @@ app.include_router(auth_router)
 app.include_router(security_router)
 app.include_router(router)
 
-@app.get("/")
+FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+if (FRONTEND_DIST_DIR / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")), name="frontend-assets")
+
+
+@app.get("/", include_in_schema=False)
 def read_root():
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
     return {
         "app": settings.app_name,
         "version": settings.app_version,
         "docs_url": None if is_prod else "/docs",
         "health_check": "/api/health"
     }
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa(full_path: str):
+    if full_path.startswith("api/") or full_path == "api" or full_path == "metrics":
+        raise HTTPException(status_code=404, detail="Not found")
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    dist_root = FRONTEND_DIST_DIR.resolve()
+    candidate = (dist_root / full_path).resolve()
+    if candidate.is_file() and (candidate == dist_root or dist_root in candidate.parents):
+        return FileResponse(candidate)
+    return FileResponse(index_file)
 
 if __name__ == "__main__":
     import uvicorn

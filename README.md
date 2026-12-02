@@ -125,6 +125,17 @@ GitHub Actions workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml
 - Full backend `pytest` suite (`backend/tests`)
 - Frontend `vitest run` and production `tsc -b && vite build`
 
+### Deploy the complete app to Render (free)
+The Render Blueprint in [`render.yaml`](render.yaml) builds one Docker web service containing both the React frontend and FastAPI backend. The frontend and API share the same origin, so no separate frontend service or CORS configuration is needed.
+
+1. Push this repository to GitHub.
+2. In Render, choose **New → Blueprint**, connect the repository, and deploy. Render builds the service from `backend/Dockerfile`.
+3. Open the generated `https://<service-name>.onrender.com` URL. The dashboard is served at `/`; the API health check is at `/api/health`.
+
+The app runs without an LLM key using the built-in deterministic analysis. To enable Gemini later, add `GEMINI_API_KEY` in the Render service's environment settings and set `LLM_PROVIDER=gemini`, then redeploy.
+
+**Free-tier limitations:** Render free web services sleep when idle and may take a short time to wake up. Their filesystem is ephemeral, so the SQLite database (including accounts and uploaded data) can be lost when the service restarts or redeploys. This Blueprint deliberately does not attach a paid persistent disk. For durable production data, use a paid Render instance with a persistent disk or migrate the app to a managed database.
+
 ---
 
 ## 5. Automated Testing
