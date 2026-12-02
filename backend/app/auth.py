@@ -78,7 +78,7 @@ def issue_session_cookie(response: Response, user_id: str, remember_me: bool = F
         key=settings.session_cookie_name,
         value=raw_token,
         httponly=True,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         secure=settings.cookie_secure,
         max_age=ttl,
         path="/",
@@ -91,7 +91,7 @@ def clear_session_cookie(response: Response) -> None:
         key=settings.session_cookie_name,
         path="/",
         httponly=True,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         secure=settings.cookie_secure,
     )
 

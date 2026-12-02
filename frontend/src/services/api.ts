@@ -19,7 +19,8 @@ import type {
   WorkflowExecutionResponse
 } from '../types';
 
-const API_BASE = '/api';
+const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').trim();
+const API_BASE = RAW_API_BASE.replace(/\/+$/, '');
 
 export class UnauthorizedError extends Error {
   constructor(message = 'Authentication required') {

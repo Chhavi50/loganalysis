@@ -38,10 +38,19 @@ class Settings(BaseModel):
 
     # Authentication & Session Settings
     session_cookie_name: str = os.getenv("SESSION_COOKIE_NAME", "devops_session")
+    cookie_samesite: str = (
+        os.getenv("COOKIE_SAMESITE", "lax").strip().lower()
+        if os.getenv("COOKIE_SAMESITE", "lax").strip().lower() in ("lax", "strict", "none")
+        else "lax"
+    )
     cookie_secure: bool = (
-        os.getenv("COOKIE_SECURE", "").lower() == "true"
-        if os.getenv("COOKIE_SECURE", "") != ""
-        else (app_env == "production")
+        True
+        if os.getenv("COOKIE_SAMESITE", "lax").strip().lower() == "none"
+        else (
+            os.getenv("COOKIE_SECURE", "").lower() == "true"
+            if os.getenv("COOKIE_SECURE", "") != ""
+            else (app_env == "production")
+        )
     )
     session_ttl_seconds: int = int(os.getenv("SESSION_TTL_SECONDS", str(24 * 60 * 60)))  # 24h
     session_remember_ttl_seconds: int = int(os.getenv("SESSION_REMEMBER_TTL_SECONDS", str(30 * 24 * 60 * 60)))  # 30d
@@ -83,7 +92,7 @@ class Settings(BaseModel):
     llm_provider: str = os.getenv("LLM_PROVIDER", "none").lower() # 'none', 'gemini', 'openai'
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     
     # Paths
